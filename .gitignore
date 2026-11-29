@@ -1,0 +1,14 @@
+# Build output
+*.exe
+*.dll
+*.obj
+*.lib
+*.exp
+*.pdb
+*.res
+installer/Output/
+dist/
+
+# Local runtime files (contain local paths)
+*.log
+*.ini
