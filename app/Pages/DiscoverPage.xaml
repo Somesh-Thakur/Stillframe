@@ -100,7 +100,16 @@
                                 <RowDefinition Height="168" />
                                 <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
-                            <Image Source="{x:Bind Thumbnail}" Stretch="UniformToFill" />
+                            <Grid Background="Black" PointerEntered="Thumb_PointerEntered" PointerExited="Thumb_PointerExited"
+                                  PointerCanceled="Thumb_PointerExited" Tag="{x:Bind}">
+                                <Image Source="{x:Bind Thumbnail}" Stretch="UniformToFill" />
+                                <Border VerticalAlignment="Bottom" HorizontalAlignment="Right" Margin="8" Padding="6,2" CornerRadius="4" Background="#B0000000">
+                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                        <FontIcon Glyph="&#xE768;" FontSize="10" Foreground="White" />
+                                        <TextBlock Text="{x:Bind Video.Length}" FontSize="11" Foreground="White" />
+                                    </StackPanel>
+                                </Border>
+                            </Grid>
                             <ProgressBar Grid.Row="0" VerticalAlignment="Bottom" Value="{x:Bind Progress, Mode=OneWay}" Maximum="1"
                                          Visibility="{x:Bind Downloading, Mode=OneWay}" />
                             <Grid Grid.Row="1" Padding="14,10,14,14">

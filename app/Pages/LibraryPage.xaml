@@ -68,7 +68,7 @@
                                 <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
                             <Border CornerRadius="6" Background="{ThemeResource ControlFillColorSecondaryBrush}">
-                                <Grid>
+                                <Grid PointerEntered="Tile_PointerEntered" PointerExited="Tile_PointerExited" PointerCanceled="Tile_PointerExited" Tag="{x:Bind}">
                                     <FontIcon Glyph="&#xE8B9;" FontSize="28" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
                                     <Image Source="{x:Bind Thumbnail, Mode=OneWay}" Stretch="UniformToFill" />
                                     <Border VerticalAlignment="Bottom" HorizontalAlignment="Left" Margin="8" Padding="8,2"

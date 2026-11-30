@@ -70,9 +70,11 @@ public sealed class PexelsVideo
     public string Author { get; init; } = "";
     public string AuthorUrl { get; init; } = "";
     public string FileUrl { get; init; } = "";
+    public string PreviewUrl { get; init; } = "";   // smallest MP4, for hover previews
     public int Width { get; init; }
     public int Height { get; init; }
     public string Byline => $"by {Author}";
+    public string Length => TimeSpan.FromSeconds(Duration).ToString(Duration >= 3600 ? @"h\:mm\:ss" : @"m\:ss");
     public string Info => $"{Width} × {Height}  ·  {TimeSpan.FromSeconds(Duration):m\\:ss}";
 }
 
@@ -95,9 +97,13 @@ public static class Pexels
         var list = new List<PexelsVideo>();
         foreach (var v in doc.RootElement.GetProperty("videos").EnumerateArray())
         {
+            // Wallpapers are landscape: skip portrait (phone-shaped) videos.
+            if (v.TryGetProperty("width", out var vw) && v.TryGetProperty("height", out var vh) &&
+                vw.ValueKind == JsonValueKind.Number && vh.ValueKind == JsonValueKind.Number && vh.GetInt32() > vw.GetInt32())
+                continue;
             // Pick the MP4 closest to 1920 px wide without going over 2560: a wallpaper doesn't need 4K.
-            JsonElement? best = null;
-            int bestScore = int.MaxValue;
+            JsonElement? best = null, small = null;
+            int bestScore = int.MaxValue, smallWidth = int.MaxValue;
             foreach (var f in v.GetProperty("video_files").EnumerateArray())
             {
                 if (f.GetProperty("file_type").GetString() != "video/mp4") continue;
@@ -105,6 +111,7 @@ public static class Pexels
                 if (w <= 0 || w > 2560) continue;
                 int score = Math.Abs(1920 - w);
                 if (score < bestScore) { bestScore = score; best = f; }
+                if (w >= 360 && w < smallWidth) { smallWidth = w; small = f; }
             }
             if (best is not JsonElement file) continue;
             var user = v.GetProperty("user");
@@ -117,6 +124,7 @@ public static class Pexels
                 Author = user.GetProperty("name").GetString() ?? "",
                 AuthorUrl = user.GetProperty("url").GetString() ?? "",
                 FileUrl = file.GetProperty("link").GetString() ?? "",
+                PreviewUrl = (small ?? file).GetProperty("link").GetString() ?? "",
                 Width = file.GetProperty("width").GetInt32(),
                 Height = file.GetProperty("height").GetInt32(),
             });

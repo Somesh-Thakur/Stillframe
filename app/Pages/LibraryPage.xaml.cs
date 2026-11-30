@@ -31,6 +31,7 @@ public sealed partial class LibraryPage : Page
 {
     readonly ObservableCollection<Wallpaper> _view = new();
     readonly DispatcherTimer _saveDebounce = new() { Interval = TimeSpan.FromMilliseconds(350) };
+    readonly HoverPreview _hover = new();
     Wallpaper? _selected;
     bool _loadingDetails;
 
@@ -44,7 +45,7 @@ public sealed partial class LibraryPage : Page
         S.Wallpapers.CollectionChanged += (_, _) => RebuildView();
         S.StatusChanged += () => { RefreshTargets(); UpdateCost(); };
         Loaded += (_, _) => { RebuildView(); RefreshTargets(); };
-        Unloaded += (_, _) => PreviewVideo.MediaPlayer?.Pause();
+        Unloaded += (_, _) => { PreviewVideo.MediaPlayer?.Pause(); _hover.Stop(); };
     }
 
     // ------------------------------------------------------------ list
@@ -58,6 +59,7 @@ public sealed partial class LibraryPage : Page
              (tag == "scene" && w.Kind == WallKind.Scene) || (tag == "web" && w.Kind == WallKind.Web)) &&
             (q.Length == 0 || w.Title.Contains(q, StringComparison.OrdinalIgnoreCase)));
         var keep = _selected;
+        _hover.Stop();
         _view.Clear();
         foreach (var w in items) _view.Add(w);
         if (keep != null && _view.Contains(keep)) Gallery.SelectedItem = keep;
@@ -70,6 +72,18 @@ public sealed partial class LibraryPage : Page
     }
 
     void Filter_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args) => RebuildView();
+
+    // Hover a video or GIF tile to see it move.
+    void Tile_PointerEntered(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (sender is not Panel host || host.Tag is not Wallpaper w || !File.Exists(w.Path)) return;
+        if (w.Kind is WallKind.Video or WallKind.Gif) _hover.Enter(host, new Uri(w.Path), isGif: w.Kind == WallKind.Gif);
+    }
+
+    void Tile_PointerExited(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (sender is Panel host) _hover.Exit(host);
+    }
     void Search_TextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args) => RebuildView();
 
     // ------------------------------------------------------------ import

@@ -37,6 +37,7 @@ public sealed partial class DiscoverPage : Page
 {
     readonly ObservableCollection<SceneCard> _scenes = new();
     readonly ObservableCollection<PexelsCard> _videos = new();
+    readonly HoverPreview _preview = new();
     string? _key;
     bool _loadedVideos;
     Store S => Store.Instance;
@@ -47,6 +48,7 @@ public sealed partial class DiscoverPage : Page
         SceneGrid.ItemsSource = _scenes;
         VideoGrid.ItemsSource = _videos;
         Loaded += (_, _) => { LoadScenes(); _key = SecretStore.LoadPexelsKey(); UpdatePexelsUi(); };
+        Unloaded += (_, _) => _preview.Stop();
     }
 
     void Tabs_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
@@ -135,6 +137,7 @@ public sealed partial class DiscoverPage : Page
         {
             var list = await Pexels.SearchAsync(_key, query);
             if (list == null) { ChangeKey_Click(this, new RoutedEventArgs()); KeyError.IsOpen = true; return; }
+            _preview.Stop();
             _videos.Clear();
             foreach (var v in list)
             {
@@ -167,6 +170,18 @@ public sealed partial class DiscoverPage : Page
         }
         catch (Exception ex) { ShowPexelsError("The download didn't finish. Try again.", ex); }
         finally { card.Downloading = false; }
+    }
+
+    // Hover a Pexels thumbnail to watch a small preview of the video.
+    void Thumb_PointerEntered(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (sender is Panel host && host.Tag is PexelsCard card && Uri.TryCreate(card.Video.PreviewUrl, UriKind.Absolute, out var uri))
+            _preview.Enter(host, uri);
+    }
+
+    void Thumb_PointerExited(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        if (sender is Panel host) _preview.Exit(host);
     }
 
     void ShowPexelsError(string message, Exception? ex)
