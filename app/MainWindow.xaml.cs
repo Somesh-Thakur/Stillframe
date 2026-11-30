@@ -32,7 +32,18 @@ public sealed partial class MainWindow : Window
         _statusTimer.Tick += (_, _) => { Store.Instance.ReadStatus(); Store.Instance.LoadStats(); };
         _statusTimer.Start();
 
-        ContentFrame.Navigate(typeof(LibraryPage));
+        // Keep the layout usable: below this size things would start to overlap.
+        if (AppWindow.Presenter is OverlappedPresenter op)
+        {
+            op.PreferredMinimumWidth = (int)(960 * scale);
+            op.PreferredMinimumHeight = (int)(620 * scale);
+        }
+
+        // "--page taskbar" (from the Hub button's Settings) opens straight on that page.
+        var startPage = Environment.GetCommandLineArgs().SkipWhile(a => a != "--page").Skip(1).FirstOrDefault();
+        var startItem = Nav.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i => (i.Tag as string) == startPage);
+        if (startItem != null) Nav.SelectedItem = startItem;
+        else ContentFrame.Navigate(typeof(LibraryPage));
         Closed += (_, _) => _statusTimer.Stop();
         Activated += (_, e) =>
         {
@@ -49,6 +60,7 @@ public sealed partial class MainWindow : Window
         {
             "playlists" => typeof(PlaylistsPage),
             "discover" => typeof(DiscoverPage),
+            "taskbar" => typeof(TaskbarPage),
             "rules" => typeof(RulesPage),
             _ => typeof(LibraryPage),
         };

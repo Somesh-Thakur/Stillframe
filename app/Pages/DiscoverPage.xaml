@@ -24,7 +24,7 @@
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
-            <TextBlock Style="{StaticResource BodyTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"
+            <TextBlock Style="{StaticResource BodyTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" MaxWidth="820" HorizontalAlignment="Left"
                        Text="Animated scenes made for Stillframe. Each one is a few kilobytes, runs on your GPU, and has its own colours and settings. Some react to the music playing on your PC or follow your mouse." />
             <GridView x:Name="SceneGrid" Grid.Row="1" SelectionMode="None" Padding="0,0,0,24">
                 <GridView.ItemTemplate>
@@ -79,11 +79,12 @@
             <!-- Search -->
             <Grid x:Name="SearchBar" Grid.Row="1" ColumnSpacing="12" Visibility="Collapsed">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="360" />
+                    <ColumnDefinition Width="3*" MaxWidth="520" MinWidth="220" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <AutoSuggestBox x:Name="PexelsSearch" PlaceholderText="Search videos, like rain, neon city, ocean" QueryIcon="Find"
+                <AutoSuggestBox x:Name="PexelsSearch" PlaceholderText="Search Pexels videos" QueryIcon="Find"
+                                AutomationProperties.Name="Search Pexels videos, for example rain or neon city"
                                 QuerySubmitted="PexelsSearch_QuerySubmitted" />
                 <ProgressRing x:Name="Busy" Grid.Column="1" Width="20" Height="20" HorizontalAlignment="Left" IsActive="False" />
                 <HyperlinkButton Grid.Column="2" Content="Change API key" Click="ChangeKey_Click" />
@@ -113,8 +114,9 @@
                             <ProgressBar Grid.Row="0" VerticalAlignment="Bottom" Value="{x:Bind Progress, Mode=OneWay}" Maximum="1"
                                          Visibility="{x:Bind Downloading, Mode=OneWay}" />
                             <Grid Grid.Row="1" Padding="14,10,14,14">
-                                <StackPanel>
-                                    <HyperlinkButton Content="{x:Bind Video.Byline}" NavigateUri="{x:Bind AuthorUri}" Padding="0" FontSize="13" />
+                                <StackPanel Margin="0,0,96,0">
+                                    <TextBlock Text="{x:Bind Video.Title}" Style="{StaticResource BodyStrongTextBlockStyle}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                                    <HyperlinkButton Content="{x:Bind Video.Byline}" NavigateUri="{x:Bind AuthorUri}" Padding="0" FontSize="12" />
                                     <TextBlock Text="{x:Bind Video.Info}" Style="{StaticResource CaptionTextBlockStyle}"
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                 </StackPanel>

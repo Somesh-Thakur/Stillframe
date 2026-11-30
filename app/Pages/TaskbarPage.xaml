@@ -1,0 +1,136 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="Stillframe.TaskbarPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <ScrollViewer>
+        <StackPanel Padding="32,24,32,32" Spacing="4" MaxWidth="960" HorizontalAlignment="Stretch">
+            <TextBlock Text="Taskbar" Style="{StaticResource TitleTextBlockStyle}" />
+            <TextBlock Text="Make your taskbar part of the wallpaper: see-through, on any edge, with the day on the clock."
+                       Style="{StaticResource BodyTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,8" />
+
+            <InfoBar x:Name="Notice" Severity="Warning" IsClosable="True" Closed="Notice_Closed" Margin="0,4" />
+
+            <Grid Style="{StaticResource SettingRow}">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                <FontIcon Glyph="&#xE90E;" />
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock Text="Style the taskbar" Style="{StaticResource RowTitle}" />
+                    <TextBlock x:Name="EngineState" Style="{StaticResource RowHint}" />
+                </StackPanel>
+                <ToggleSwitch x:Name="EnableBox" Grid.Column="2" OnContent="" OffContent="" MinWidth="0" Toggled="Enable_Toggled"
+                              AutomationProperties.Name="Style the taskbar" />
+            </Grid>
+
+            <StackPanel x:Name="Options" Spacing="4">
+                <!-- Position -->
+                <TextBlock Text="Position" Style="{StaticResource SectionHeader}" />
+                <Grid Style="{StaticResource SettingRow}" RowSpacing="12">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                    <FontIcon Glyph="&#xE7F4;" />
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                        <TextBlock Text="Taskbar edge" Style="{StaticResource RowTitle}" />
+                        <TextBlock Text="Move it to any side of your main screen. It moves straight away, no restart." Style="{StaticResource RowHint}" />
+                    </StackPanel>
+                    <GridView x:Name="EdgePicker" Grid.Row="1" Grid.Column="1" SelectionMode="Single" SelectionChanged="Changed"
+                              IsItemClickEnabled="False" AutomationProperties.Name="Taskbar edge">
+                        <GridView.Items>
+                            <GridViewItem Tag="bottom" Content="Bottom" Width="120" Height="40" />
+                            <GridViewItem Tag="top" Content="Top" Width="120" Height="40" />
+                            <GridViewItem Tag="left" Content="Left" Width="120" Height="40" />
+                            <GridViewItem Tag="right" Content="Right" Width="120" Height="40" />
+                        </GridView.Items>
+                    </GridView>
+                </Grid>
+                <Grid Style="{StaticResource SettingRow}">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                    <FontIcon Glyph="&#xE8E4;" />
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                        <TextBlock Text="Icon alignment" Style="{StaticResource RowTitle}" />
+                        <TextBlock Text="Left feels like Windows 10. Applies when the taskbar is at the top or bottom." Style="{StaticResource RowHint}" />
+                    </StackPanel>
+                    <ComboBox x:Name="AlignBox" Grid.Column="2" Width="160" VerticalAlignment="Center" SelectionChanged="Changed" AutomationProperties.Name="Icon alignment">
+                        <ComboBoxItem Content="Centre" />
+                        <ComboBoxItem Content="Left" />
+                    </ComboBox>
+                </Grid>
+
+                <!-- Look -->
+                <TextBlock Text="Look" Style="{StaticResource SectionHeader}" />
+                <Grid Style="{StaticResource SettingRow}" RowSpacing="12">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                    <FontIcon Glyph="&#xE790;" />
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                        <TextBlock Text="Style" Style="{StaticResource RowTitle}" />
+                        <TextBlock Text="Clear lets your live wallpaper show right through." Style="{StaticResource RowHint}" />
+                    </StackPanel>
+                    <GridView x:Name="StylePicker" Grid.Row="1" Grid.Column="1" SelectionMode="Single" SelectionChanged="Changed" AutomationProperties.Name="Taskbar style">
+                        <GridView.Items>
+                            <GridViewItem Tag="clear" Content="Clear" Width="120" Height="40" />
+                            <GridViewItem Tag="acrylic" Content="Acrylic" Width="120" Height="40" />
+                            <GridViewItem Tag="blur" Content="Blur" Width="120" Height="40" />
+                            <GridViewItem Tag="tinted" Content="Tinted" Width="120" Height="40" />
+                            <GridViewItem Tag="opaque" Content="Windows default" Width="140" Height="40" />
+                        </GridView.Items>
+                    </GridView>
+                </Grid>
+                <Grid x:Name="TintRow" Style="{StaticResource SettingRow}">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                    <FontIcon Glyph="&#xE2B1;" />
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                        <TextBlock Text="Tint" Style="{StaticResource RowTitle}" />
+                        <TextBlock Text="Colour and strength of the glass for Acrylic, Blur and Tinted." Style="{StaticResource RowHint}" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                        <Slider x:Name="AlphaSlider" Width="160" Minimum="0" Maximum="100" StepFrequency="1" ValueChanged="Alpha_Changed"
+                                AutomationProperties.Name="Tint strength" VerticalAlignment="Center" />
+                        <Button x:Name="TintButton" AutomationProperties.Name="Tint colour">
+                            <Rectangle x:Name="TintSwatch" Width="28" Height="20" RadiusX="4" RadiusY="4" />
+                            <Button.Flyout>
+                                <Flyout>
+                                    <ColorPicker x:Name="TintPicker" IsAlphaEnabled="False" IsMoreButtonVisible="False"
+                                                 IsColorChannelTextInputVisible="False" ColorChanged="Tint_Changed" />
+                                </Flyout>
+                            </Button.Flyout>
+                        </Button>
+                    </StackPanel>
+                </Grid>
+
+                <!-- Tray and clock -->
+                <TextBlock Text="Tray and clock" Style="{StaticResource SectionHeader}" />
+                <Grid Style="{StaticResource SettingRow}">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                    <FontIcon Glyph="&#xE787;" />
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                        <TextBlock Text="Show the day on the clock" Style="{StaticResource RowTitle}" />
+                        <TextBlock Text="Like Mon, 30-11-2026." Style="{StaticResource RowHint}" />
+                    </StackPanel>
+                    <ToggleSwitch x:Name="DayBox" Grid.Column="2" OnContent="" OffContent="" MinWidth="0" Toggled="Toggled" AutomationProperties.Name="Show the day on the clock" />
+                </Grid>
+                <Grid Style="{StaticResource SettingRow}">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                    <FontIcon Glyph="&#xE8A9;" />
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                        <TextBlock Text="Compact tray" Style="{StaticResource RowTitle}" />
+                        <TextBlock Text="Hides the tray icons behind one Hub button with Wi-Fi, volume and battery inside." Style="{StaticResource RowHint}" />
+                    </StackPanel>
+                    <ToggleSwitch x:Name="CompactBox" Grid.Column="2" OnContent="" OffContent="" MinWidth="0" Toggled="Toggled" AutomationProperties.Name="Compact tray" />
+                </Grid>
+                <Grid x:Name="HubRow" Style="{StaticResource SettingRow}">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                    <FontIcon Glyph="&#xE80A;" />
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                        <TextBlock Text="Hub button" Style="{StaticResource RowTitle}" />
+                    </StackPanel>
+                    <ComboBox x:Name="HubBox" Grid.Column="2" Width="200" VerticalAlignment="Center" SelectionChanged="Changed" AutomationProperties.Name="Hub button position">
+                        <ComboBoxItem Content="Opposite the clock" Tag="opposite" />
+                        <ComboBoxItem Content="Next to the clock" Tag="beside_clock" />
+                    </ComboBox>
+                </Grid>
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</Page>

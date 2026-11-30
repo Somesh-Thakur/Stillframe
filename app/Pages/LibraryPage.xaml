@@ -8,13 +8,27 @@
     AllowDrop="True" DragOver="Page_DragOver" Drop="Page_Drop">
 
     <Grid>
+        <VisualStateManager.VisualStateGroups>
+            <VisualStateGroup>
+                <VisualState x:Name="Wide">
+                    <VisualState.StateTriggers><AdaptiveTrigger MinWindowWidth="1240" /></VisualState.StateTriggers>
+                </VisualState>
+                <VisualState x:Name="Narrow">
+                    <VisualState.StateTriggers><AdaptiveTrigger MinWindowWidth="0" /></VisualState.StateTriggers>
+                    <VisualState.Setters>
+                        <Setter Target="LibraryArea.Padding" Value="24,20,16,0" />
+                        <Setter Target="DetailsColumn.Width" Value="290" />
+                    </VisualState.Setters>
+                </VisualState>
+            </VisualStateGroup>
+        </VisualStateManager.VisualStateGroups>
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*" />
-            <ColumnDefinition Width="360" />
+            <ColumnDefinition x:Name="DetailsColumn" Width="360" />
         </Grid.ColumnDefinitions>
 
         <!-- ============ Library ============ -->
-        <Grid Padding="32,24,24,0" RowSpacing="16">
+        <Grid x:Name="LibraryArea" Padding="32,24,24,0" RowSpacing="16">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />
@@ -24,31 +38,35 @@
             <Grid ColumnSpacing="12">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="260" />
-                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" MinWidth="16" />
+                    <ColumnDefinition Width="2*" MaxWidth="340" MinWidth="140" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <TextBlock Text="Library" Style="{StaticResource TitleTextBlockStyle}" VerticalAlignment="Center" />
-                <TextBlock x:Name="CountText" Grid.Column="1" Style="{StaticResource BodyTextBlockStyle}"
-                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="4,6,0,0" />
-                <AutoSuggestBox x:Name="Search" Grid.Column="2" PlaceholderText="Search your wallpapers" QueryIcon="Find"
-                                TextChanged="Search_TextChanged" VerticalAlignment="Center" />
-                <Button Grid.Column="3" Click="AddWeb_Click" VerticalAlignment="Center" ToolTipService.ToolTip="Use a web page as a wallpaper">
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <FontIcon Glyph="&#xE774;" FontSize="14" />
-                        <TextBlock Text="Web page" />
-                    </StackPanel>
-                </Button>
-                <Button Grid.Column="4" Style="{StaticResource AccentButtonStyle}" Click="Import_Click" VerticalAlignment="Center">
+                <AutoSuggestBox x:Name="Search" Grid.Column="2" PlaceholderText="Search" QueryIcon="Find"
+                                TextChanged="Search_TextChanged" VerticalAlignment="Center" AutomationProperties.Name="Search your wallpapers" />
+                <SplitButton Grid.Column="3" Click="ImportSplit_Click" VerticalAlignment="Center"
+                             AutomationProperties.Name="Import">
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <FontIcon Glyph="&#xE710;" FontSize="14" />
                         <TextBlock Text="Import" />
                     </StackPanel>
-                </Button>
+                    <SplitButton.Flyout>
+                        <MenuFlyout Placement="BottomEdgeAlignedRight">
+                            <MenuFlyoutItem Text="Import videos, images or GIFs" Click="Import_Click">
+                                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8B9;" /></MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                            <MenuFlyoutItem Text="Add a web page" Click="AddWeb_Click">
+                                <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE774;" /></MenuFlyoutItem.Icon>
+                            </MenuFlyoutItem>
+                        </MenuFlyout>
+                    </SplitButton.Flyout>
+                </SplitButton>
             </Grid>
 
-            <SelectorBar x:Name="Filter" Grid.Row="1" SelectionChanged="Filter_SelectionChanged" Margin="-12,0,0,0">
+            <TextBlock x:Name="CountText" Grid.Row="1" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="NoWrap"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" HorizontalAlignment="Right" VerticalAlignment="Center" />
+            <SelectorBar x:Name="Filter" Grid.Row="1" SelectionChanged="Filter_SelectionChanged" Margin="-12,0,90,0">
                 <SelectorBarItem Text="All" Tag="all" IsSelected="True" />
                 <SelectorBarItem Text="Videos" Tag="video" />
                 <SelectorBarItem Text="Images" Tag="image" />
@@ -154,7 +172,7 @@
                             <StackPanel Grid.ColumnSpan="3" Orientation="Horizontal" Spacing="8">
                                 <TextBlock Text="Cost while playing" Style="{StaticResource BodyStrongTextBlockStyle}" />
                                 <Ellipse x:Name="CostDot" Width="8" Height="8" VerticalAlignment="Center" />
-                                <TextBlock x:Name="CostLabel" Style="{StaticResource BodyTextBlockStyle}" />
+                                <TextBlock x:Name="CostLabelText" Style="{StaticResource BodyTextBlockStyle}" />
                             </StackPanel>
                             <TextBlock Grid.Row="1" Text="CPU" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
                             <ProgressBar x:Name="CpuBar" Grid.Row="1" Grid.Column="1" Maximum="10" VerticalAlignment="Center" />
@@ -164,6 +182,11 @@
                             <TextBlock x:Name="GpuText" Grid.Row="2" Grid.Column="2" Style="{StaticResource CaptionTextBlockStyle}" MinWidth="40" TextAlignment="Right" />
                         </Grid>
                         <TextBlock x:Name="CostHint" Margin="0,-6,0,0" Style="{StaticResource RowHint}" />
+                        <StackPanel x:Name="MeasurePanel" Orientation="Horizontal" Spacing="10" Margin="0,-4,0,0">
+                            <Button x:Name="MeasureButton" Content="Measure cost" Click="Measure_Click" />
+                            <ProgressBar x:Name="MeasureBar" Width="140" Maximum="100" VerticalAlignment="Center" Visibility="Collapsed" />
+                            <TextBlock x:Name="MeasureText" Style="{StaticResource RowHint}" VerticalAlignment="Center" />
+                        </StackPanel>
 
                         <!-- Scene settings (built from the scene's @param list) -->
                         <TextBlock x:Name="SceneHeader" Text="Scene settings" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,6,0,-4" />

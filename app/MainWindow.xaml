@@ -28,11 +28,13 @@
         <NavigationView
             x:Name="Nav"
             Grid.Row="1"
-            PaneDisplayMode="Left"
+            PaneDisplayMode="Auto"
+            ExpandedModeThresholdWidth="1100"
+            CompactModeThresholdWidth="0"
             OpenPaneLength="200"
             IsBackButtonVisible="Collapsed"
             IsSettingsVisible="True"
-            IsPaneToggleButtonVisible="False"
+            IsPaneToggleButtonVisible="True"
             SelectionChanged="Nav_SelectionChanged">
             <NavigationView.MenuItems>
                 <NavigationViewItem Content="Library" Tag="library" IsSelected="True">
@@ -43,6 +45,9 @@
                 </NavigationViewItem>
                 <NavigationViewItem Content="Playlists" Tag="playlists">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE90B;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
+                <NavigationViewItem Content="Taskbar" Tag="taskbar">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE90E;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItem Content="App rules" Tag="rules">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE7FC;" /></NavigationViewItem.Icon>

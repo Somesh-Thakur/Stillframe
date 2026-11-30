@@ -43,7 +43,7 @@ public sealed partial class LibraryPage : Page
         Gallery.ItemsSource = _view;
         _saveDebounce.Tick += (_, _) => { _saveDebounce.Stop(); S.Save(); };
         S.Wallpapers.CollectionChanged += (_, _) => RebuildView();
-        S.StatusChanged += () => { RefreshTargets(); UpdateCost(); };
+        S.StatusChanged += () => { RefreshTargets(); UpdateMeasure(); UpdateCost(); };
         Loaded += (_, _) => { RebuildView(); RefreshTargets(); };
         Unloaded += (_, _) => { PreviewVideo.MediaPlayer?.Pause(); _hover.Stop(); };
     }
@@ -87,6 +87,8 @@ public sealed partial class LibraryPage : Page
     void Search_TextChanged(AutoSuggestBox sender, AutoSuggestBoxTextChangedEventArgs args) => RebuildView();
 
     // ------------------------------------------------------------ import
+    void ImportSplit_Click(SplitButton sender, SplitButtonClickEventArgs args) => Import_Click(sender, new RoutedEventArgs());
+
     async void Import_Click(object sender, RoutedEventArgs e)
     {
         var picker = new Windows.Storage.Pickers.FileOpenPicker { ViewMode = Windows.Storage.Pickers.PickerViewMode.Thumbnail };
@@ -295,11 +297,44 @@ public sealed partial class LibraryPage : Page
         if (file != null) WebUrl.Text = file.Path;
     }
 
+    // ------------------------------------------------------------ measuring
+    void Measure_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selected == null) return;
+        S.RequestMeasure(_selected);
+        _measureStarted = DateTime.Now;
+        UpdateMeasure();
+    }
+
+    DateTime _measureStarted = DateTime.MinValue;
+
+    void UpdateMeasure()
+    {
+        var st = S.Status;
+        bool busy = st.Measuring.Length > 0;
+        bool mine = busy && _selected != null && st.Measuring == _selected.Id;
+        bool waiting = !busy && (DateTime.Now - _measureStarted).TotalSeconds < 4;   // player picking it up
+        MeasureBar.Visibility = mine || waiting ? Visibility.Visible : Visibility.Collapsed;
+        MeasureBar.IsIndeterminate = waiting && !mine;
+        MeasureBar.Value = st.MeasureProgress;
+        MeasureButton.IsEnabled = !busy && !waiting && st.Running;
+        MeasureText.Text = mine ? "Measuring… your wallpaper plays for a few seconds" : busy ? "Measuring another wallpaper…" : "";
+        if (!busy && S.Settings.MeasureRequest.Length > 0 && !waiting)
+        {
+            // Finished: pick up the result and stop asking.
+            S.LoadStats();
+            S.ClearMeasureRequest();
+            UpdateCost();
+        }
+    }
+
     void UpdateCost()
     {
         var w = _selected;
         if (w == null) return;
-        CostLabel.Text = w.CostLabel;
+        MeasurePanel.Visibility = w.Kind == WallKind.Image ? Visibility.Collapsed : Visibility.Visible;
+        MeasureButton.Content = w.Cpu is null ? "Measure cost" : "Measure again";
+        CostLabelText.Text = w.CostLabel;
         CostDot.Fill = w.CostBrush;
         CpuBar.Value = w.Cpu ?? 0;
         GpuBar.Value = w.Gpu ?? 0;
@@ -310,7 +345,7 @@ public sealed partial class LibraryPage : Page
             : w.Kind == WallKind.Image
             ? "Images are drawn once, then use nothing."
             : w.Cpu is null
-                ? "Measured by Stillframe while this wallpaper plays. Set it as your wallpaper to see its real cost."
+                ? "Not measured yet. Measuring plays it for about 10 seconds behind your windows."
                 : "Measured on this PC while it played. CPU is a share of your whole processor. In games it drops to zero.";
     }
 

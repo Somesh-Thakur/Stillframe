@@ -223,6 +223,9 @@ public sealed class AppSettings : Observable
     public bool PauseWhenMaximized { get => _maximized; set => Set(ref _maximized, value); }
     public bool FreeAllScreens { get => _freeAll; set => Set(ref _freeAll, value); }
     public int MaxFps { get => _fps; set => Set(ref _fps, value); }
+    bool _taskbar;
+    public bool TaskbarEnabled { get => _taskbar; set => Set(ref _taskbar, value); }
+    public string MeasureRequest { get; set; } = "";
 }
 
 public sealed class PlayerStatus
@@ -233,6 +236,8 @@ public sealed class PlayerStatus
     public double Cpu { get; set; }
     public double Gpu { get; set; }
     public bool Span { get; set; }
+    public string Measuring { get; set; } = "";
+    public int MeasureProgress { get; set; }
     public List<ScreenInfo> Screens { get; } = new();
 }
 
@@ -296,6 +301,7 @@ public sealed class Store
                 Settings.FreeAllScreens = !s.Get("game_mode").Equals("screen", StringComparison.OrdinalIgnoreCase);
                 Settings.MaxFps = int.TryParse(s.Get("max_fps"), out var f) ? Math.Clamp(f, 5, 60) : 30;
                 SpanWallpaper = s.Get("span");
+                Settings.TaskbarEnabled = Bool(s.Get("taskbar"), true);
                 SpanPlaylist = s.Get("span_playlist");
             }
             else if (head == "wallpaper" && name.Length > 0)
@@ -319,6 +325,8 @@ public sealed class Store
                     CreditUrl = s.Get("credit_url"),
                 };
                 foreach (var kv in s.Values) if (kv.Key.StartsWith("param.", StringComparison.OrdinalIgnoreCase)) w.Params[kv.Key] = kv.Value;
+                if (System.Text.RegularExpressions.Regex.IsMatch(w.Title, @"^Pexels \d+$") && w.CreditUrl.Length > 0)
+                    w.Title = PexelsVideo.TitleFromUrl(w.CreditUrl, 0);
                 Wallpapers.Add(w);
                 byId[w.Id] = w;
             }
@@ -396,6 +404,8 @@ public sealed class Store
                     st.Cpu = Num(s.Get("cpu"), 0);
                     st.Gpu = Num(s.Get("gpu"), 0);
                     st.Span = Bool(s.Get("span"), false);
+                    st.Measuring = s.Get("measuring");
+                    st.MeasureProgress = int.TryParse(s.Get("measure_progress"), out var mp) ? mp : 0;
                 }
                 else if (head == "screen" && name != "__span__" && name.Length > 0)
                 {
@@ -446,6 +456,8 @@ public sealed class Store
         set.Values["game_mode"] = Settings.FreeAllScreens ? "all" : "screen";
         set.Values["max_fps"] = Settings.MaxFps.ToString();
         if (SpanWallpaper.Length > 0) set.Values["span"] = SpanWallpaper;
+        set.Values["taskbar"] = B(Settings.TaskbarEnabled);
+        if (Settings.MeasureRequest.Length > 0) set.Values["measure"] = Settings.MeasureRequest;
         if (SpanPlaylist.Length > 0) set.Values["span_playlist"] = SpanPlaylist;
         list.Add(set);
 
@@ -522,6 +534,21 @@ public sealed class Store
         PostMessageW(h, RegisterWindowMessageW("Stillframe.Reload"), IntPtr.Zero, IntPtr.Zero);
     }
 
+    /// Ask the player to play this wallpaper for a few seconds and measure what it costs.
+    public void RequestMeasure(Wallpaper w)
+    {
+        if (w.Kind == WallKind.Image) return;
+        Settings.MeasureRequest = w.Id;
+        Save();
+    }
+
+    public void ClearMeasureRequest()
+    {
+        if (Settings.MeasureRequest.Length == 0) return;
+        Settings.MeasureRequest = "";
+        Save();
+    }
+
     public void QuitPlayer()
     {
         var h = PlayerWindow();
@@ -582,6 +609,7 @@ public sealed class Store
             foreach (var id in ids) { ScreenWallpaper[id] = w.Id; ScreenPlaylist.Remove(id); }
         }
         Settings.Paused = false;
+        if (w.Cpu is null && w.Kind != WallKind.Image) Settings.MeasureRequest = w.Id;   // learn its cost right away
         Save();
     }
 

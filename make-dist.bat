@@ -27,6 +27,18 @@ if errorlevel 8 exit /b 1
 
 copy /y Stillframe.exe dist\ >nul
 if exist StillframeWeb.exe copy /y StillframeWeb.exe dist\ >nul
+
+REM Taskbar engine (Ledge), built from ..\Ledge and run by Stillframe in embedded mode
+if exist "%~dp0..\Ledge\build.bat" (
+    pushd "%~dp0..\Ledge"
+    call "%~dp0..\Ledge\build.bat" || (popd & exit /b 1)
+    popd
+    mkdir dist\taskbar
+    copy /y "%~dp0..\Ledge\Ledge.exe" dist\taskbar\ >nul
+    copy /y "%~dp0..\Ledge\LedgeTap.dll" dist\taskbar\ >nul
+) else (
+    echo WARNING: ..\Ledge not found - building without the taskbar engine.
+)
 copy /y README.md dist\ >nul
 
 REM Built-in scenes, with freshly rendered thumbnails (this also checks they all compile)

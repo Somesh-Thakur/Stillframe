@@ -18,6 +18,12 @@ Stillframe is a live wallpaper app for Windows 11, built for people who game. It
 **Web wallpapers**
 - Use any web page or local `.html` file as a wallpaper. It runs in Microsoft Edge's engine (WebView2) in its own process. That process is suspended when paused and closed completely while you game.
 
+**Taskbar** (built in)
+- Make the taskbar part of your wallpaper: **Clear** (fully see-through), **Acrylic**, **Blur**, **Tinted** or the Windows default.
+- Move it to **any edge** (top, bottom, left or right) straight away, with icons left-aligned (Windows 10 style) or centred.
+- Show the **day on the clock**, or hide the tray clutter behind one **Hub** button.
+- It uses almost nothing: it only wakes when Windows changes the taskbar. Quitting Stillframe puts the normal taskbar back.
+
 **Screens**
 - Put a different wallpaper on every screen, use one on **all screens**, or **stretch** one across all of them.
 
@@ -35,7 +41,7 @@ Stillframe is a live wallpaper app for Windows 11, built for people who game. It
 - It runs at below-normal priority in Windows **Efficiency mode**.
 
 **Cost meter**
-- Every wallpaper shows what it **actually costs on your PC** (CPU and GPU), measured while it plays and rated *Light*, *Medium* or *Heavy*. Pick beautiful wallpapers that don't hurt your frame rate.
+- Every wallpaper shows what it **actually costs on your PC** (CPU and GPU), rated *Light*, *Medium* or *Heavy*. Click **Measure cost** and Stillframe plays it for about 10 seconds behind your windows and measures it. New wallpapers are measured automatically when you set them.
 
 ## Measured on a laptop
 

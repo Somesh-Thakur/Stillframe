@@ -1,4 +1,4 @@
-// Stillframe player - the always-running part of Stillframe.
+﻿// Stillframe player - the always-running part of Stillframe.
 //
 // It shows wallpapers (video, image, animated GIF) behind the desktop icons on every screen
 // and gets out of the way when you play:
@@ -64,6 +64,7 @@
 #define TIMER_RECHECK  1             // 1.5 s, only while a wallpaper is on screen
 #define TIMER_PLAYLIST 2             // 30 s, only when a playlist is in use
 #define TIMER_STATS    3             // 5 s, only while something animates
+#define TIMER_MEASURE  4             // 1 s, only while measuring a wallpaper's cost
 #define RECHECK_MS     1500
 
 static const wchar_t* APP_NAME    = L"Stillframe";
@@ -162,6 +163,8 @@ struct Config
 {
     bool   sound = false, userPaused = false, pauseOnBattery = true, pauseWhenMaximized = true;
     bool   freeAllScreens = true;  // fullscreen game frees every screen (else only its own)
+    bool   taskbar = true;         // run the bundled taskbar engine (Ledge); on unless turned off
+    std::wstring measure;          // wallpaper id the app asked us to measure
     int    maxFps = 30;
     std::wstring spanWallpaper, spanPlaylist;
     std::map<std::wstring, Wallpaper> wallpapers;
@@ -222,6 +225,8 @@ static void LoadConfig()
             c.maxFps             = static_cast<int>(ParseNum(Get(kv, L"max_fps"), 30, 5, 60));
             c.spanWallpaper      = Get(kv, L"span");
             c.spanPlaylist       = Get(kv, L"span_playlist");
+            c.taskbar            = Get(kv, L"taskbar").empty() ? true : ParseBool(Get(kv, L"taskbar"));
+            c.measure            = Get(kv, L"measure");
         }
         else if (head == L"wallpaper" && !name.empty())
         {
@@ -400,6 +405,14 @@ static HWINEVENTHOOK g_hookFg = nullptr, g_hookMin = nullptr;
 static HPOWERNOTIFY  g_displayNotify = nullptr;
 
 static bool g_locked = false, g_displayOff = false, g_gameRunning = false;
+
+// "Measure cost": play one wallpaper on the main screen for a few seconds, even behind
+// windows, and record what it costs. Requested by the app via [settings] measure = <id>.
+static std::wstring g_measureId;
+static std::wstring g_measureDoneFor;     // request already served (so a reload doesn't repeat it)
+static int g_measureTicks = 0;
+static double g_measureCpu = 0, g_measureGpu = 0;
+static int g_measureSamples = 0;
 static const Rule* g_activeRule = nullptr;
 static std::wstring g_activeRuleExe;
 
@@ -1410,6 +1423,8 @@ static void Evaluate()
         if (!isSpan && g_span) continue;   // spanning replaces per-screen wallpapers
         std::wstring wid = isSpan ? ResolveWallpaper(s, g_cfg.spanPlaylist, g_cfg.spanWallpaper)
                                   : ResolveWallpaper(s, g_cfg.screenPlaylist[s.id], g_cfg.screenWallpaper[s.id]);
+        bool measuringHere = !g_measureId.empty() && (s.primary || isSpan);
+        if (measuringHere) wid = g_measureId;
         anyPlaylist |= !s.playlistId.empty();
         auto wit = g_cfg.wallpapers.find(wid);
         const Wallpaper* w = wit == g_cfg.wallpapers.end() ? nullptr : &wit->second;
@@ -1424,6 +1439,11 @@ static void Evaluate()
         else if (gameHere || ruleUnload)             want = PlayState::Unloaded;   // free everything for the game
         else if (globalPause || thisCovered)         want = PlayState::Paused;
 
+        // While measuring: the measured wallpaper plays even behind windows; the others pause
+        // so the reading only contains it. A game still wins.
+        if (!g_measureId.empty() && want != PlayState::Unloaded)
+            want = measuringHere ? PlayState::Playing : PlayState::Paused;
+
         // Deep rest: a screen that has been hidden for 2 minutes gives its memory back too.
         // It reloads (and resumes where it was) the moment the desktop is visible again.
         ULONGLONG nowTick = GetTickCount64();
@@ -1433,6 +1453,7 @@ static void Evaluate()
             else if (nowTick - s.pausedSince > 120000) { want = PlayState::Unloaded; anyResting = true; }
         }
         else if (want == PlayState::Playing) s.pausedSince = 0;
+        if (measuringHere && want == PlayState::Unloaded && g_gameRunning) g_measureId.clear();
 
         if (want != PlayState::Unloaded)
         {
@@ -1574,6 +1595,45 @@ static void SampleCost()
     WriteStatus();
 }
 
+static void WriteStats()
+{
+    wchar_t statsPath[MAX_PATH];
+    _snwprintf_s(statsPath, MAX_PATH, _TRUNCATE, L"%s\\stats.ini", g_dataDir);
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, statsPath, L"w, ccs=UTF-8") != 0 || !f) return;
+    fwprintf(f, L"# Measured cost while each wallpaper played: CPU %% of the whole PC, GPU %%\n[cost]\n");
+    for (auto& [id, v] : g_cost) fwprintf(f, L"%s = %.2f,%.2f\n", id.c_str(), v.first, v.second);
+    fclose(f);
+}
+
+static void StartMeasuring(const std::wstring& id)
+{
+    if (!g_cfg.wallpapers.count(id)) return;
+    g_measureId = id;
+    g_measureDoneFor = id;
+    g_measureTicks = 0;
+    g_measureCpu = g_measureGpu = 0;
+    g_measureSamples = 0;
+    g_lastWall = 0;               // fresh CPU baseline
+    SetTimer(g_hwnd, TIMER_MEASURE, 1000, nullptr);
+}
+
+static void MeasureTick()
+{
+    if (g_measureId.empty()) { KillTimer(g_hwnd, TIMER_MEASURE); return; }
+    ++g_measureTicks;
+    SampleCost();                 // updates g_nowCpu / g_nowGpu
+    if (g_measureTicks > 2) { g_measureCpu += g_nowCpu; g_measureGpu += g_nowGpu; ++g_measureSamples; }   // skip warm-up
+    if (g_measureTicks >= 10)
+    {
+        if (g_measureSamples > 0) g_cost[g_measureId] = { g_measureCpu / g_measureSamples, g_measureGpu / g_measureSamples };
+        WriteStats();
+        g_measureId.clear();
+        KillTimer(g_hwnd, TIMER_MEASURE);
+        Evaluate();               // back to normal
+    }
+}
+
 static const wchar_t* StateName(PlayState s) { return s == PlayState::Playing ? L"playing" : s == PlayState::Paused ? L"paused" : L"off"; }
 
 static void WriteStatus()
@@ -1588,6 +1648,7 @@ static void WriteStatus()
         g_gameRunning ? L"true" : L"false", g_activeRuleExe.c_str(), g_nowCpu, g_nowGpu, g_span ? L"true" : L"false",
         g_listener.Running() ? L"true" : L"false", level, g_listener.Packets(), g_listener.MaxSample(), g_listener.SilentFrames(),
         static_cast<unsigned long>(g_listener.Error()), g_listener.Stage());
+    fwprintf(f, L"measuring = %s\nmeasure_progress = %d\n", g_measureId.c_str(), g_measureId.empty() ? 0 : std::min(100, g_measureTicks * 10));
     for (Screen* s : ActiveScreens())
         fwprintf(f, L"\n[screen %s]\nnumber = %d\nprimary = %s\nrect = %ld,%ld,%ld,%ld\nwallpaper = %s\nstate = %s\nfailed = %s\n",
             s->id.c_str(), s->number, s->primary ? L"true" : L"false", s->rc.left, s->rc.top, s->rc.right, s->rc.bottom,
@@ -1630,6 +1691,78 @@ static void SetPausedInIni(bool paused)
     }
     if (!wroteSettings) fwprintf(f, L"[settings]\npaused = %s\n", paused ? L"true" : L"false");
     fclose(f);
+}
+
+// ===========================================================================
+// Taskbar engine (Ledge, bundled in "taskbar\"): Stillframe starts it, stops it,
+// and its settings live on the Taskbar page of the Stillframe window.
+// ===========================================================================
+static std::wstring InstallDir()
+{
+    wchar_t dir[MAX_PATH] = {};
+    wcscpy_s(dir, g_exePath);
+    if (wchar_t* sl = wcsrchr(dir, L'\\')) *sl = 0;
+    return dir;
+}
+
+static HWND TaskbarEngineWindow() { return FindWindowW(L"LedgeMainWnd_v9", nullptr); }
+
+// First run: keep the taskbar where it is and give it a clear look.
+static void EnsureTaskbarDefaults()
+{
+    wchar_t local[MAX_PATH] = {};
+    SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, 0, local);
+    std::wstring dir = std::wstring(local) + L"\\Ledge", ini = dir + L"\\Ledge.ini";
+    if (GetFileAttributesW(ini.c_str()) != INVALID_FILE_ATTRIBUTES) return;
+    CreateDirectoryW(dir.c_str(), nullptr);
+    APPBARDATA abd = { sizeof(abd) };
+    abd.hWnd = FindWindowW(L"Shell_TrayWnd", nullptr);
+    const wchar_t* edge = L"bottom";
+    if (abd.hWnd && SHAppBarMessage(ABM_GETTASKBARPOS, &abd))
+        edge = abd.uEdge == ABE_TOP ? L"top" : abd.uEdge == ABE_LEFT ? L"left" : abd.uEdge == ABE_RIGHT ? L"right" : L"bottom";
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, ini.c_str(), L"w, ccs=UTF-8") != 0 || !f) return;
+    fwprintf(f, L"# Taskbar settings, managed by Stillframe\ntransparency = clear\nposition = %s\ntintcolor = #0F172A\ntintalpha = 60\n"
+                L"compact_tray = false\nhub_placement = opposite\nclock_show_day = true\nstartwithwindows = false\n", edge);
+    fclose(f);
+}
+
+static void SyncTaskbarEngine()
+{
+    HWND running = TaskbarEngineWindow();
+    if (!g_cfg.taskbar)
+    {
+        if (running) PostMessageW(running, WM_CLOSE, 0, 0);   // Ledge restores the normal taskbar on exit
+        return;
+    }
+    if (running) return;
+    std::wstring dir = InstallDir();
+    std::wstring ledge = dir + L"\\taskbar\\Ledge.exe";
+    if (!FileExists(ledge)) return;
+    EnsureTaskbarDefaults();
+    std::wstring app = dir + L"\\app\\StillframeApp.exe";
+    std::wstring cmd = L"\"" + ledge + L"\" --embedded --minimized --host \"" + app + L"\"";
+    std::vector<wchar_t> buf(cmd.begin(), cmd.end());
+    buf.push_back(0);
+    STARTUPINFOW si = { sizeof(si) };
+    PROCESS_INFORMATION pi = {};
+    std::wstring workDir = dir + L"\\taskbar";
+    if (CreateProcessW(ledge.c_str(), buf.data(), nullptr, nullptr, FALSE, 0, nullptr, workDir.c_str(), &si, &pi))
+    {
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+}
+
+static void StopTaskbarEngine()
+{
+    HWND running = TaskbarEngineWindow();
+    if (!running) return;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(running, &pid);
+    HANDLE proc = pid ? OpenProcess(SYNCHRONIZE, FALSE, pid) : nullptr;
+    PostMessageW(running, WM_CLOSE, 0, 0);
+    if (proc) { WaitForSingleObject(proc, 5000); CloseHandle(proc); }
 }
 
 // "Open with -> Stillframe": add the file to the library and show it on the main screen.
@@ -1729,7 +1862,9 @@ static LRESULT CALLBACK MainWndProc(HWND h, UINT msg, WPARAM w, LPARAM l)
     {
         LoadConfig();
         for (Screen* s : ActiveScreens()) s->failed = false;
+        if (!g_cfg.measure.empty() && g_cfg.measure != g_measureDoneFor) StartMeasuring(g_cfg.measure);
         Evaluate();
+        SyncTaskbarEngine();
         return 0;
     }
     switch (msg)
@@ -1741,6 +1876,7 @@ static LRESULT CALLBACK MainWndProc(HWND h, UINT msg, WPARAM w, LPARAM l)
     case WM_TIMER:
         if (w == TIMER_RECHECK || w == TIMER_PLAYLIST) Evaluate();
         else if (w == TIMER_STATS) SampleCost();
+        else if (w == TIMER_MEASURE) MeasureTick();
         return 0;
     case WM_SF_EVAL:
         Evaluate();
@@ -1803,6 +1939,7 @@ static LRESULT CALLBACK MainWndProc(HWND h, UINT msg, WPARAM w, LPARAM l)
         if (g_displayNotify) UnregisterPowerSettingNotification(g_displayNotify);
         for (Screen* s : ActiveScreens()) DestroyScreenWindow(*s);
         RepaintDesktop();
+        StopTaskbarEngine();
         RemoveTrayIcon();
         wchar_t status[MAX_PATH];
         _snwprintf_s(status, MAX_PATH, _TRUNCATE, L"%s\\status.ini", g_dataDir);
@@ -1923,6 +2060,22 @@ int WINAPI wWinMain(_In_ HINSTANCE hInst, _In_opt_ HINSTANCE, _In_ LPWSTR cmdLin
     {
         CloseWindowOfClass(MAIN_CLASS);
         RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN_KEY, APP_NAME);
+        GetModuleFileNameW(nullptr, g_exePath, MAX_PATH);
+        std::wstring ledge = InstallDir() + L"\\taskbar\\Ledge.exe";
+        if (FileExists(ledge))
+        {
+            STARTUPINFOW si = { sizeof(si) };
+            PROCESS_INFORMATION pi = {};
+            std::wstring cmd = L"\"" + ledge + L"\" --cleanup";
+            std::vector<wchar_t> buf(cmd.begin(), cmd.end());
+            buf.push_back(0);
+            if (CreateProcessW(ledge.c_str(), buf.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi))
+            {
+                WaitForSingleObject(pi.hProcess, 8000);
+                CloseHandle(pi.hThread);
+                CloseHandle(pi.hProcess);
+            }
+        }
         return 0;
     }
 
@@ -2019,6 +2172,7 @@ int WINAPI wWinMain(_In_ HINSTANCE hInst, _In_opt_ HINSTANCE, _In_ LPWSTR cmdLin
 
     RebuildScreens();
     Evaluate();
+    SyncTaskbarEngine();
     if (!startMinimized) OpenAppWindow();
 
     MSG msg;

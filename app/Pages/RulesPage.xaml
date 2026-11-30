@@ -44,13 +44,13 @@
                                 <TextBlock Text="{x:Bind Exe, Mode=OneWay}" Style="{StaticResource BodyStrongTextBlockStyle}" />
                                 <TextBlock Text="While this app is in front" Style="{StaticResource RowHint}" />
                             </StackPanel>
-                            <ComboBox Grid.Column="2" Width="200" VerticalAlignment="Center" SelectedIndex="{x:Bind Action, Mode=TwoWay}"
+                            <ComboBox Grid.Column="2" MinWidth="170" VerticalAlignment="Center" SelectedIndex="{x:Bind Action, Mode=TwoWay}"
                                       SelectionChanged="Rule_Changed">
                                 <ComboBoxItem Content="Free everything" />
                                 <ComboBoxItem Content="Pause wallpapers" />
                                 <ComboBoxItem Content="Switch wallpaper" />
                             </ComboBox>
-                            <ComboBox Grid.Column="3" Width="200" VerticalAlignment="Center" PlaceholderText="Choose a wallpaper"
+                            <ComboBox Grid.Column="3" MinWidth="170" MaxWidth="220" VerticalAlignment="Center" PlaceholderText="Choose a wallpaper"
                                       ItemsSource="{x:Bind local:RulesPage.LibraryItems}" DisplayMemberPath="Title"
                                       SelectedItem="{x:Bind Wallpaper, Mode=TwoWay}" Visibility="{x:Bind WallpaperPickerVisible, Mode=OneWay}"
                                       SelectionChanged="Rule_Changed" />

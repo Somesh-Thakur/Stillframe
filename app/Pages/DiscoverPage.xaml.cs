@@ -164,7 +164,7 @@ public sealed partial class DiscoverPage : Page
         {
             var progress = new Progress<double>(p => card.Progress = p);
             var path = await Pexels.DownloadAsync(card.Video, progress, CancellationToken.None);
-            var w = S.Import(path, $"Pexels {card.Video.Id}", $"Video by {card.Video.Author} on Pexels", card.Video.PageUrl);
+            var w = S.Import(path, card.Video.Title, $"Video by {card.Video.Author} on Pexels", card.Video.PageUrl);
             S.Save();
             card.Added = true;
         }

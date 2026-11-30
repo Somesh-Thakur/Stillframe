@@ -1,8 +1,8 @@
-﻿; Stillframe installer (Inno Setup 6)
+; Stillframe installer (Inno Setup 6)
 ; Per-user install: no admin rights needed.
 
 #define AppName "Stillframe"
-#define AppVersion "1.3.1"
+#define AppVersion "1.4.0"
 #define AppExe "Stillframe.exe"
 
 [Setup]
@@ -71,6 +71,10 @@ Type: files; Name: "{app}\app\*.tmp"
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{localappdata}\Stillframe"
+; Taskbar engine settings and logs (its Explorer add-on copy is removed at next sign-in)
+Type: files; Name: "{localappdata}\Ledge\Ledge.ini"
+Type: files; Name: "{localappdata}\Ledge\*.log"
+Type: files; Name: "{localappdata}\Ledge\notice.txt"
 
 [Code]
 // Close a running Stillframe the normal way before replacing its files.
@@ -82,5 +86,26 @@ begin
     Exec(ExpandConstant('{app}\{#AppExe}'), '--exit', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   // Close the app window too, so its files can be replaced.
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM StillframeApp.exe /F', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  // Stillframe now includes the taskbar engine: close a separately installed Ledge so the two
+  // never run at once (its settings in %LOCALAPPDATA%\Ledge carry over).
+  if FileExists(ExpandConstant('{localappdata}\Programs\Ledge\Ledge.exe')) then
+    Exec(ExpandConstant('{localappdata}\Programs\Ledge\Ledge.exe'), '--exit', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Run', 'Ledge');
+  RegDeleteValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\RunOnce', 'StillframeTaskbarCleanup');
   Result := '';
+end;
+
+// Explorer keeps its copy of the taskbar add-on locked until sign-out: remove just those
+// copies once at the next sign-in, and the folder only if it is then empty.
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Dir: String;
+begin
+  if CurUninstallStep = usPostUninstall then
+  begin
+    Dir := ExpandConstant('{localappdata}\Ledge');
+    if DirExists(Dir) then
+      RegWriteStringValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\RunOnce',
+        'StillframeTaskbarCleanup', 'cmd.exe /c del /q "' + Dir + '\LedgeTap_run_*.dll" & rd "' + Dir + '"');
+  end;
 end;

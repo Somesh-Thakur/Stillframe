@@ -74,6 +74,17 @@ public sealed class PexelsVideo
     public int Width { get; init; }
     public int Height { get; init; }
     public string Byline => $"by {Author}";
+
+    // "https://www.pexels.com/video/sunset-at-the-beach-4972514/" -> "Sunset at the beach"
+    public string Title => TitleFromUrl(PageUrl, Id);
+    public static string TitleFromUrl(string url, long id)
+    {
+        var slug = url.TrimEnd('/').Split('/').LastOrDefault() ?? "";
+        slug = System.Text.RegularExpressions.Regex.Replace(slug, @"-?\d+$", "");
+        var words = slug.Replace('-', ' ').Trim();
+        if (words.Length == 0) return $"Pexels video {id}";
+        return char.ToUpperInvariant(words[0]) + words[1..];
+    }
     public string Length => TimeSpan.FromSeconds(Duration).ToString(Duration >= 3600 ? @"h\:mm\:ss" : @"m\:ss");
     public string Info => $"{Width} × {Height}  ·  {TimeSpan.FromSeconds(Duration):m\\:ss}";
 }
