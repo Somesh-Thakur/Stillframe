@@ -2,7 +2,7 @@
 ; Per-user install: no admin rights needed.
 
 #define AppName "Stillframe"
-#define AppVersion "1.1.0"
+#define AppVersion "1.2.0"
 #define AppExe "Stillframe.exe"
 
 [Setup]
@@ -35,8 +35,8 @@ Name: "openwith"; Description: "Add Stillframe to ""Open with"" for video files"
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 
 [Files]
-Source: "..\Stillframe.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
+; dist\ = the player (Stillframe.exe) + the app window (app\StillframeApp.exe, self-contained)
+Source: "..\dist\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{userprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"
@@ -65,6 +65,10 @@ Filename: "{app}\{#AppExe}"; Description: "Start Stillframe now"; Flags: postins
 ; Close Stillframe (your normal wallpaper comes back) and remove its autostart entry.
 Filename: "{app}\{#AppExe}"; Parameters: "--cleanup"; RunOnceId: "StillframeCleanup"; Flags: waituntilterminated
 
+[InstallDelete]
+; Files from older versions that are no longer used
+Type: files; Name: "{app}\app\*.tmp"
+
 [UninstallDelete]
 Type: filesandordirs; Name: "{localappdata}\Stillframe"
 
@@ -76,5 +80,7 @@ var
 begin
   if FileExists(ExpandConstant('{app}\{#AppExe}')) then
     Exec(ExpandConstant('{app}\{#AppExe}'), '--exit', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  // Close the app window too, so its files can be replaced.
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM StillframeApp.exe /F', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Result := '';
 end;

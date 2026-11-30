@@ -30,7 +30,7 @@ REM   /GS         stack buffer overrun detection
 REM   /guard:cf   Control Flow Guard
 REM   /CETCOMPAT  Intel CET shadow stack compatible
 REM   /DYNAMICBASE /HIGHENTROPYVA /NXCOMPAT  ASLR + DEP
-set "CFLAGS=/nologo /O2 /MT /EHsc /W4 /WX- /sdl /GS /guard:cf /utf-8 /DUNICODE /D_UNICODE"
+set "CFLAGS=/nologo /O2 /MT /std:c++20 /EHsc /W4 /WX- /sdl /GS /guard:cf /utf-8 /DUNICODE /D_UNICODE"
 set "LFLAGS=/SUBSYSTEM:WINDOWS /GUARD:CF /CETCOMPAT /DYNAMICBASE /HIGHENTROPYVA /NXCOMPAT"
 if /I "%~1"=="analyze" set "CFLAGS=%CFLAGS% /analyze /analyze:external-"
 

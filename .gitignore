@@ -12,3 +12,9 @@ dist/
 # Local runtime files (contain local paths)
 *.log
 *.ini
+
+# App window build output
+app/bin/
+app/obj/
+*.user
+*.ini.tmp

@@ -1,0 +1,103 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="Stillframe.SettingsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <ScrollViewer>
+        <StackPanel Padding="32,24,32,32" Spacing="4" MaxWidth="900" HorizontalAlignment="Stretch">
+            <TextBlock Text="Settings" Style="{StaticResource TitleTextBlockStyle}" Margin="0,0,0,8" />
+
+            <TextBlock Text="Gaming and performance" Style="{StaticResource SectionHeader}" />
+            <Grid Style="{StaticResource SettingRow}">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                <FontIcon Glyph="&#xE7FC;" />
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock Text="When a game goes fullscreen" Style="{StaticResource RowTitle}" />
+                    <TextBlock Text="Stillframe unloads its wallpapers so the game gets your whole GPU." Style="{StaticResource RowHint}" />
+                </StackPanel>
+                <ComboBox x:Name="GameBox" AutomationProperties.Name="When a game goes fullscreen" Grid.Column="2" Width="220" VerticalAlignment="Center" SelectionChanged="Changed">
+                    <ComboBoxItem Content="Free every screen" />
+                    <ComboBoxItem Content="Free only that screen" />
+                </ComboBox>
+            </Grid>
+            <Grid Style="{StaticResource SettingRow}">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                <FontIcon Glyph="&#xEC4A;" />
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock Text="Frame rate limit" Style="{StaticResource RowTitle}" />
+                    <TextBlock Text="Wallpapers never draw faster than this. 30 is smooth and halves the work of 60 fps videos." Style="{StaticResource RowHint}" />
+                </StackPanel>
+                <ComboBox x:Name="FpsBox" AutomationProperties.Name="Frame rate limit" Grid.Column="2" Width="220" VerticalAlignment="Center" SelectionChanged="Changed">
+                    <ComboBoxItem Content="15 fps" Tag="15" />
+                    <ComboBoxItem Content="24 fps" Tag="24" />
+                    <ComboBoxItem Content="30 fps" Tag="30" />
+                    <ComboBoxItem Content="60 fps" Tag="60" />
+                </ComboBox>
+            </Grid>
+            <Grid Style="{StaticResource SettingRow}">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                <FontIcon Glyph="&#xE740;" />
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock Text="Pause behind maximized windows" Style="{StaticResource RowTitle}" />
+                    <TextBlock Text="Only the screen that's covered pauses." Style="{StaticResource RowHint}" />
+                </StackPanel>
+                <ToggleSwitch x:Name="MaxBox" AutomationProperties.Name="Pause behind maximized windows" Grid.Column="2" OnContent="" OffContent="" MinWidth="0" Toggled="Toggled" />
+            </Grid>
+            <Grid Style="{StaticResource SettingRow}">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                <FontIcon Glyph="&#xE83F;" />
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock Text="Pause on battery" Style="{StaticResource RowTitle}" />
+                    <TextBlock Text="Also when battery saver is on." Style="{StaticResource RowHint}" />
+                </StackPanel>
+                <ToggleSwitch x:Name="BatteryBox" AutomationProperties.Name="Pause on battery" Grid.Column="2" OnContent="" OffContent="" MinWidth="0" Toggled="Toggled" />
+            </Grid>
+
+            <TextBlock Text="Playback" Style="{StaticResource SectionHeader}" />
+            <Grid Style="{StaticResource SettingRow}">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                <FontIcon Glyph="&#xE767;" />
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock Text="Sound" Style="{StaticResource RowTitle}" />
+                    <TextBlock Text="Plays the main screen's video sound. Set each wallpaper's volume in the Library." Style="{StaticResource RowHint}" />
+                </StackPanel>
+                <ToggleSwitch x:Name="SoundBox" AutomationProperties.Name="Sound" Grid.Column="2" OnContent="" OffContent="" MinWidth="0" Toggled="Toggled" />
+            </Grid>
+            <Grid Style="{StaticResource SettingRow}">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                <FontIcon Glyph="&#xE769;" />
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock Text="Pause all wallpapers" Style="{StaticResource RowTitle}" />
+                    <TextBlock Text="Keeps the current frame on screen and stops all work." Style="{StaticResource RowHint}" />
+                </StackPanel>
+                <ToggleSwitch x:Name="PauseBox" AutomationProperties.Name="Pause all wallpapers" Grid.Column="2" OnContent="" OffContent="" MinWidth="0" Toggled="Toggled" />
+            </Grid>
+
+            <TextBlock Text="Startup" Style="{StaticResource SectionHeader}" />
+            <Grid Style="{StaticResource SettingRow}">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                <FontIcon Glyph="&#xE7E8;" />
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock Text="Start with Windows" Style="{StaticResource RowTitle}" />
+                    <TextBlock Text="Starts quietly in the tray. This window only opens when you ask for it." Style="{StaticResource RowHint}" />
+                </StackPanel>
+                <ToggleSwitch x:Name="StartupBox" AutomationProperties.Name="Start with Windows" Grid.Column="2" OnContent="" OffContent="" MinWidth="0" Toggled="Startup_Toggled" />
+            </Grid>
+
+            <TextBlock Text="About" Style="{StaticResource SectionHeader}" />
+            <Grid Style="{StaticResource SettingRow}">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                <Image x:Name="AboutIcon" Width="28" Height="28" />
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock x:Name="VersionText" Style="{StaticResource RowTitle}" />
+                    <TextBlock Text="No telemetry, no network access, never loads anything into Explorer." Style="{StaticResource RowHint}" />
+                </StackPanel>
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <Button Content="Open data folder" Click="DataFolder_Click" />
+                    <Button Content="Quit Stillframe" Click="Quit_Click" />
+                </StackPanel>
+            </Grid>
+        </StackPanel>
+    </ScrollViewer>
+</Page>

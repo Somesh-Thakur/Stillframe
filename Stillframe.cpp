@@ -1,31 +1,40 @@
-// Stillframe - a live video wallpaper for Windows 11 that goes still when you play.
+// Stillframe player - the always-running part of Stillframe.
 //
-//   * One video per screen. Each screen pauses on its own when a maximized window covers it.
-//   * A fullscreen game (exclusive or borderless) UNLOADS the video: decoder memory and VRAM
-//     are released and nothing runs until you're back on the desktop.
-//   * Hardware decoding through Media Foundation; frames are copied GPU-to-GPU into a swap
-//     chain by one low-priority render thread that blocks completely while nothing plays.
-//   * Never injects into Explorer: it only places windows behind the desktop icons.
+// It shows wallpapers (video, image, animated GIF) behind the desktop icons on every screen
+// and gets out of the way when you play:
+//   * a fullscreen game (exclusive or borderless) UNLOADS wallpapers: decoders, textures
+//     and the GPU device are released and nothing runs until you're back on the desktop;
+//   * a maximized window pauses the screen it covers; battery, lock and screen-off pause all;
+//   * per-app rules can unload, pause or switch wallpaper while a given app is in focus.
+// Video is hardware-decoded by Media Foundation and copied GPU-to-GPU; one low-priority
+// render thread draws at most max_fps and blocks completely while nothing animates.
+//
+// The Stillframe app window (StillframeApp.exe) edits %LOCALAPPDATA%\Stillframe\Stillframe.ini
+// and posts "Stillframe.Reload". The player writes status.ini and stats.ini for the window.
+// Stillframe never injects into Explorer and makes no network connections.
 
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
 #include <shellapi.h>
 #include <shlobj.h>
-#include <shobjidl.h>
 #include <wtsapi32.h>
 #include <dwmapi.h>
 #include <d3d11.h>
 #include <dxgi1_2.h>
+#include <d3dcompiler.h>
 #include <mfapi.h>
 #include <mfmediaengine.h>
+#include <wincodec.h>
+#include <pdh.h>
 #include <algorithm>
+#include <cmath>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
 #include <stdio.h>
-namespace Gdiplus { using std::min; using std::max; }
-#include <gdiplus.h>
+#include <time.h>
 
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
@@ -37,114 +46,34 @@ namespace Gdiplus { using std::min; using std::max; }
 #pragma comment(lib, "dwmapi.lib")
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "dxgi.lib")
+#pragma comment(lib, "d3dcompiler.lib")
 #pragma comment(lib, "mfplat.lib")
 #pragma comment(lib, "mfuuid.lib")
-#pragma comment(lib, "gdiplus.lib")
+#pragma comment(lib, "windowscodecs.lib")
+#pragma comment(lib, "pdh.lib")
 
-// ---------------------------------------------------------------------------
+// ===========================================================================
 // Constants
-// ---------------------------------------------------------------------------
+// ===========================================================================
 #define WM_TRAYICON   (WM_APP + 1)
-#define WM_SF_EVAL    (WM_APP + 2)   // re-check what each screen should do
-#define WM_SF_FORMAT  (WM_APP + 3)   // wParam = engine serial: video size known
+#define WM_SF_EVAL    (WM_APP + 2)
+#define WM_SF_FORMAT  (WM_APP + 3)   // wParam = engine serial
 #define WM_SF_ERROR   (WM_APP + 4)   // wParam = engine serial, lParam = HRESULT
-#define WM_SF_SHOW    (WM_APP + 5)   // bring the settings window up
 
-#define TIMER_RECHECK 1
-#define RECHECK_MS    1500           // only while some wallpaper is on screen
+#define TIMER_RECHECK  1             // 1.5 s, only while a wallpaper is on screen
+#define TIMER_PLAYLIST 2             // 30 s, only when a playlist is in use
+#define TIMER_STATS    3             // 5 s, only while something animates
+#define RECHECK_MS     1500
 
-static const wchar_t* APP_NAME     = L"Stillframe";
-static const wchar_t* MAIN_CLASS   = L"StillframeMain_v1";
-static const wchar_t* VIDEO_CLASS  = L"StillframeVideo_v1";
-static const wchar_t* UI_CLASS     = L"StillframeSettings_v1";
-static const wchar_t* APP_MUTEX    = L"Local\\StillframeMutex_v1";
-static const wchar_t* RUN_KEY      = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run";
+static const wchar_t* APP_NAME    = L"Stillframe";
+static const wchar_t* MAIN_CLASS  = L"StillframeMain_v1";
+static const wchar_t* VIDEO_CLASS = L"StillframeVideo_v1";
+static const wchar_t* APP_MUTEX   = L"Local\\StillframeMutex_v1";
+static const wchar_t* RUN_KEY     = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run";
+static const wchar_t* SPAN_ID     = L"__span__";
 
 enum class PlayState { Unloaded, Paused, Playing };
-enum class FitMode   { Fill, Fit };
-enum class GameMode  { FreeAll, JustThatScreen };
-
-// ---------------------------------------------------------------------------
-// Config  (%LOCALAPPDATA%\Stillframe\Stillframe.ini)
-// ---------------------------------------------------------------------------
-struct ScreenVideo { std::wstring screenId, video; };
-
-struct Config
-{
-    std::vector<ScreenVideo> videos;     // remembered per screen, even when unplugged
-    bool     sound              = false; // main screen only
-    bool     userPaused         = false;
-    bool     pauseOnBattery     = true;
-    bool     pauseWhenMaximized = true;
-    GameMode gameMode           = GameMode::FreeAll;
-    FitMode  fit                = FitMode::Fill;
-    int      maxFps             = 30;
-};
-
-static Config  g_cfg;
-static wchar_t g_dataDir[MAX_PATH];
-static wchar_t g_iniPath[MAX_PATH];
-static wchar_t g_exePath[MAX_PATH];
-
-static std::wstring VideoForScreen(const std::wstring& id)
-{
-    for (auto& v : g_cfg.videos) if (v.screenId == id) return v.video;
-    return L"";
-}
-
-static void SetVideoForScreen(const std::wstring& id, const std::wstring& video)
-{
-    for (auto& v : g_cfg.videos)
-        if (v.screenId == id) { v.video = video; return; }
-    g_cfg.videos.push_back({ id, video });
-}
-
-// ---------------------------------------------------------------------------
-// Screens
-// ---------------------------------------------------------------------------
-struct Screen
-{
-    std::wstring id;                 // e.g. \\.\DISPLAY1 (stable across restarts)
-    HMONITOR     mon = nullptr;
-    RECT         rc = {};
-    bool         primary = false;
-    int          number = 0;         // 1-based, left to right
-
-    HWND              wnd = nullptr;
-    IMFMediaEngine*   engine = nullptr;
-    IDXGISwapChain1*  swap = nullptr;
-    UINT              serial = 0;    // identifies engine events
-    UINT              vw = 0, vh = 0;
-    double            resumeAt = 0.0;
-    PlayState         state = PlayState::Unloaded;
-    bool              failed = false;   // current video couldn't be played
-    volatile LONG     needResize = 0;
-};
-
-static std::vector<std::unique_ptr<Screen>> g_screens;
-static CRITICAL_SECTION g_lock;      // guards g_screens' engines/swap chains vs the render thread
-static UINT g_nextSerial = 1;
-
-// ---------------------------------------------------------------------------
-// Global state
-// ---------------------------------------------------------------------------
-static HINSTANCE g_hInst = nullptr;
-static HWND      g_hwnd = nullptr;      // hidden: tray + system notifications
-static HWND      g_ui = nullptr;        // settings window
-static HICON     g_iconBig = nullptr, g_iconSmall = nullptr;
-static UINT      g_wmTaskbarCreated = 0;
-static HWINEVENTHOOK g_hookFg = nullptr, g_hookMin = nullptr;
-static HPOWERNOTIFY  g_displayNotify = nullptr;
-static ULONG_PTR g_gdiplus = 0;
-
-static bool g_locked = false, g_displayOff = false;
-static bool g_gameRunning = false;      // last evaluation saw a fullscreen app
-
-static ID3D11Device*         g_d3d = nullptr;
-static IMFDXGIDeviceManager* g_dxgiMgr = nullptr;
-static UINT                  g_dxgiToken = 0;
-
-static HANDLE g_renderThread = nullptr, g_renderWake = nullptr, g_renderStop = nullptr;
+enum class Kind { None, Video, Image, Gif };
 
 template <typename T> static void SafeRelease(T*& p) { if (p) { p->Release(); p = nullptr; } }
 
@@ -153,7 +82,14 @@ static std::wstring Trim(const std::wstring& s)
     size_t b = s.find_first_not_of(L" \t\r\n"), e = s.find_last_not_of(L" \t\r\n");
     return (b == std::wstring::npos) ? L"" : s.substr(b, e - b + 1);
 }
-static bool ParseBool(const std::wstring& v) { return v == L"true" || v == L"1" || v == L"yes" || v == L"on"; }
+static std::wstring Lower(std::wstring s) { for (auto& c : s) c = static_cast<wchar_t>(towlower(c)); return s; }
+static bool ParseBool(const std::wstring& v) { auto l = Lower(v); return l == L"true" || l == L"1" || l == L"yes" || l == L"on"; }
+static double ParseNum(const std::wstring& v, double def, double lo, double hi)
+{
+    if (v.empty()) return def;
+    double d = _wtof(v.c_str());
+    return std::min(hi, std::max(lo, d));
+}
 static bool FileExists(const std::wstring& p)
 {
     DWORD a = GetFileAttributesW(p.c_str());
@@ -164,76 +100,313 @@ static std::wstring FileNameOf(const std::wstring& p)
     size_t s = p.find_last_of(L"\\/");
     return s == std::wstring::npos ? p : p.substr(s + 1);
 }
-
-// ---------------------------------------------------------------------------
-// Config load/save
-// ---------------------------------------------------------------------------
-static void LoadConfig()
+static std::wstring StemOf(const std::wstring& p)
 {
+    std::wstring n = FileNameOf(p);
+    size_t dot = n.find_last_of(L'.');
+    return dot == std::wstring::npos || dot == 0 ? n : n.substr(0, dot);
+}
+static std::vector<std::wstring> Split(const std::wstring& s, wchar_t sep)
+{
+    std::vector<std::wstring> out;
+    size_t start = 0;
+    while (start <= s.size())
+    {
+        size_t e = s.find(sep, start);
+        if (e == std::wstring::npos) e = s.size();
+        std::wstring part = Trim(s.substr(start, e - start));
+        if (!part.empty()) out.push_back(part);
+        start = e + 1;
+    }
+    return out;
+}
+static Kind KindFromPath(const std::wstring& path)
+{
+    size_t dot = path.find_last_of(L'.');
+    std::wstring ext = dot == std::wstring::npos ? L"" : Lower(path.substr(dot));
+    if (ext == L".gif") return Kind::Gif;
+    if (ext == L".jpg" || ext == L".jpeg" || ext == L".png" || ext == L".bmp" || ext == L".webp" || ext == L".jxr" || ext == L".tif" || ext == L".tiff")
+        return Kind::Image;
+    return Kind::Video;
+}
+
+// ===========================================================================
+// Config (written by the Stillframe app window; the player only reads it)
+// ===========================================================================
+struct Wallpaper
+{
+    std::wstring id, path, title;
+    Kind   kind = Kind::Video;
+    bool   fill = true;            // false = show whole picture with bars
+    double speed = 1.0, volume = 0.5, brightness = 1.0, saturation = 1.0;
+};
+
+struct Playlist
+{
+    std::wstring id;
+    std::vector<std::wstring> items;
+    bool timeOfDay = false;        // false = rotate every intervalMin
+    int  intervalMin = 30;
+    std::vector<int> startMinutes; // time-of-day mode: minute of day for each item
+    bool shuffle = false;
+};
+
+struct Rule { std::wstring exe; std::wstring action; std::wstring wallpaper; };
+
+struct Config
+{
+    bool   sound = false, userPaused = false, pauseOnBattery = true, pauseWhenMaximized = true;
+    bool   freeAllScreens = true;  // fullscreen game frees every screen (else only its own)
+    int    maxFps = 30;
+    std::wstring spanWallpaper, spanPlaylist;
+    std::map<std::wstring, Wallpaper> wallpapers;
+    std::map<std::wstring, std::wstring> screenWallpaper, screenPlaylist;
+    std::map<std::wstring, Playlist> playlists;
+    std::vector<Rule> rules;
+};
+
+static Config  g_cfg;
+static wchar_t g_dataDir[MAX_PATH];
+static wchar_t g_iniPath[MAX_PATH];
+static wchar_t g_exePath[MAX_PATH];
+
+using IniData = std::vector<std::pair<std::wstring, std::map<std::wstring, std::wstring>>>;
+
+static IniData ReadIni(const wchar_t* path)
+{
+    IniData data;
     FILE* f = nullptr;
-    if (_wfopen_s(&f, g_iniPath, L"r, ccs=UTF-8") != 0 || !f) return;
-    wchar_t line[2048];
-    while (fgetws(line, 2048, f))
+    if (_wfopen_s(&f, path, L"r, ccs=UTF-8") != 0 || !f) return data;
+    data.push_back({ L"", {} });
+    wchar_t line[4096];
+    while (fgetws(line, 4096, f))
     {
         std::wstring s = Trim(line);
-        if (s.empty() || s[0] == L'#') continue;
+        if (s.empty() || s[0] == L'#' || s[0] == L';') continue;
+        if (s.front() == L'[' && s.back() == L']') { data.push_back({ Trim(s.substr(1, s.size() - 2)), {} }); continue; }
         size_t eq = s.find(L'=');
         if (eq == std::wstring::npos) continue;
-        std::wstring k = Trim(s.substr(0, eq)), v = Trim(s.substr(eq + 1));
-        if (k.rfind(L"screen ", 0) == 0)            SetVideoForScreen(Trim(k.substr(7)), v);
-        else if (k == L"sound")                     g_cfg.sound = ParseBool(v);
-        else if (k == L"paused")                    g_cfg.userPaused = ParseBool(v);
-        else if (k == L"pause_on_battery")          g_cfg.pauseOnBattery = ParseBool(v);
-        else if (k == L"pause_when_maximized")      g_cfg.pauseWhenMaximized = ParseBool(v);
-        else if (k == L"game_mode")                 g_cfg.gameMode = (v == L"screen") ? GameMode::JustThatScreen : GameMode::FreeAll;
-        else if (k == L"fit")                       g_cfg.fit = (v == L"fit") ? FitMode::Fit : FitMode::Fill;
-        else if (k == L"max_fps")                   g_cfg.maxFps = std::min(60, std::max(5, _wtoi(v.c_str())));
+        data.back().second[Lower(Trim(s.substr(0, eq)))] = Trim(s.substr(eq + 1));
     }
     fclose(f);
+    return data;
 }
 
-static void SaveConfig()
+static std::wstring Get(const std::map<std::wstring, std::wstring>& m, const wchar_t* k)
 {
+    auto it = m.find(k);
+    return it == m.end() ? L"" : it->second;
+}
+
+static void LoadConfig()
+{
+    Config c;
+    for (auto& [section, kv] : ReadIni(g_iniPath))
+    {
+        std::wstring head = Lower(section), name;
+        size_t sp = section.find(L' ');
+        if (sp != std::wstring::npos) { head = Lower(section.substr(0, sp)); name = Trim(section.substr(sp + 1)); }
+
+        if (head == L"settings")
+        {
+            c.sound              = ParseBool(Get(kv, L"sound"));
+            c.userPaused         = ParseBool(Get(kv, L"paused"));
+            c.pauseOnBattery     = Get(kv, L"pause_on_battery").empty() ? true : ParseBool(Get(kv, L"pause_on_battery"));
+            c.pauseWhenMaximized = Get(kv, L"pause_when_maximized").empty() ? true : ParseBool(Get(kv, L"pause_when_maximized"));
+            c.freeAllScreens     = Lower(Get(kv, L"game_mode")) != L"screen";
+            c.maxFps             = static_cast<int>(ParseNum(Get(kv, L"max_fps"), 30, 5, 60));
+            c.spanWallpaper      = Get(kv, L"span");
+            c.spanPlaylist       = Get(kv, L"span_playlist");
+        }
+        else if (head == L"wallpaper" && !name.empty())
+        {
+            Wallpaper w;
+            w.id = name;
+            w.path = Get(kv, L"path");
+            w.title = Get(kv, L"title");
+            std::wstring t = Lower(Get(kv, L"type"));
+            w.kind = t == L"image" ? Kind::Image : t == L"gif" ? Kind::Gif : t == L"video" ? Kind::Video : KindFromPath(w.path);
+            w.fill = Lower(Get(kv, L"fit")) != L"fit";
+            w.speed = ParseNum(Get(kv, L"speed"), 1.0, 0.25, 4.0);
+            w.volume = ParseNum(Get(kv, L"volume"), 0.5, 0.0, 1.0);
+            w.brightness = ParseNum(Get(kv, L"brightness"), 1.0, 0.2, 1.6);
+            w.saturation = ParseNum(Get(kv, L"saturation"), 1.0, 0.0, 2.0);
+            if (!w.path.empty()) c.wallpapers[w.id] = w;
+        }
+        else if (head == L"screen" && !name.empty())
+        {
+            c.screenWallpaper[name] = Get(kv, L"wallpaper");
+            c.screenPlaylist[name] = Get(kv, L"playlist");
+        }
+        else if (head == L"playlist" && !name.empty())
+        {
+            Playlist p;
+            p.id = name;
+            p.items = Split(Get(kv, L"items"), L'|');
+            p.timeOfDay = Lower(Get(kv, L"mode")) == L"timeofday";
+            p.intervalMin = static_cast<int>(ParseNum(Get(kv, L"interval"), 30, 1, 24 * 60));
+            p.shuffle = ParseBool(Get(kv, L"shuffle"));
+            for (auto& t : Split(Get(kv, L"times"), L'|'))
+            {
+                int h = 0, m = 0;
+                if (swscanf_s(t.c_str(), L"%d:%d", &h, &m) == 2) p.startMinutes.push_back(std::clamp(h, 0, 23) * 60 + std::clamp(m, 0, 59));
+            }
+            if (!p.items.empty()) c.playlists[p.id] = p;
+        }
+        else if (head == L"rule")
+        {
+            Rule r{ Lower(Get(kv, L"exe")), Lower(Get(kv, L"action")), Get(kv, L"wallpaper") };
+            if (!r.exe.empty()) c.rules.push_back(r);
+        }
+    }
+    g_cfg = std::move(c);
+}
+
+// Upgrade older Stillframe 1.1 / Lull settings into the library format.
+static void MigrateOldConfig(const wchar_t* localAppData)
+{
+    if (GetFileAttributesW(g_iniPath) == INVALID_FILE_ATTRIBUTES)
+    {
+        // Lull 1.0 -> copy its video onto the main screen.
+        wchar_t lull[MAX_PATH];
+        _snwprintf_s(lull, MAX_PATH, _TRUNCATE, L"%s\\Lull\\Lull.ini", localAppData);
+        for (auto& [sec, kv] : ReadIni(lull))
+        {
+            std::wstring v = Get(kv, L"video");
+            if (v.empty()) continue;
+            MONITORINFOEXW mi = {}; mi.cbSize = sizeof(mi);
+            GetMonitorInfoW(MonitorFromPoint(POINT{ 0, 0 }, MONITOR_DEFAULTTOPRIMARY), &mi);
+            FILE* f = nullptr;
+            if (_wfopen_s(&f, g_iniPath, L"w, ccs=UTF-8") == 0 && f)
+            {
+                fwprintf(f, L"[settings]\n\n[wallpaper w1]\npath = %s\ntitle = %s\n\n[screen %s]\nwallpaper = w1\n",
+                    v.c_str(), StemOf(v).c_str(), mi.szDevice);
+                fclose(f);
+            }
+        }
+        return;
+    }
+    // Stillframe 1.1 used flat "key = value" lines with "screen \\.\DISPLAY1 = path".
+    IniData data = ReadIni(g_iniPath);
+    if (data.size() != 1) return;   // already sectioned
     FILE* f = nullptr;
+    if (_wfopen_s(&f, g_iniPath, L"r, ccs=UTF-8") != 0 || !f) return;
+    std::vector<std::pair<std::wstring, std::wstring>> screens;
+    std::map<std::wstring, std::wstring> settings;
+    wchar_t line[4096];
+    while (fgetws(line, 4096, f))
+    {
+        std::wstring s = Trim(line);
+        size_t eq = s.find(L'=');
+        if (s.empty() || s[0] == L'#' || eq == std::wstring::npos) continue;
+        std::wstring k = Trim(s.substr(0, eq)), v = Trim(s.substr(eq + 1));
+        if (k.rfind(L"screen ", 0) == 0) screens.push_back({ Trim(k.substr(7)), v });
+        else settings[k] = v;
+    }
+    fclose(f);
     if (_wfopen_s(&f, g_iniPath, L"w, ccs=UTF-8") != 0 || !f) return;
-    fwprintf(f, L"# Stillframe settings. Use the Stillframe window to change them.\n");
-    fwprintf(f, L"sound = %s\n", g_cfg.sound ? L"true" : L"false");
-    fwprintf(f, L"paused = %s\n", g_cfg.userPaused ? L"true" : L"false");
-    fwprintf(f, L"pause_on_battery = %s\n", g_cfg.pauseOnBattery ? L"true" : L"false");
-    fwprintf(f, L"pause_when_maximized = %s\n", g_cfg.pauseWhenMaximized ? L"true" : L"false");
-    fwprintf(f, L"game_mode = %s\n", g_cfg.gameMode == GameMode::JustThatScreen ? L"screen" : L"all");
-    fwprintf(f, L"fit = %s\n", g_cfg.fit == FitMode::Fit ? L"fit" : L"fill");
-    fwprintf(f, L"max_fps = %d\n", g_cfg.maxFps);
-    for (auto& v : g_cfg.videos)
-        if (!v.video.empty()) fwprintf(f, L"screen %s = %s\n", v.screenId.c_str(), v.video.c_str());
+    fwprintf(f, L"[settings]\n");
+    for (auto& [k, v] : settings) fwprintf(f, L"%s = %s\n", k.c_str(), v.c_str());
+    std::map<std::wstring, std::wstring> idForPath;
+    int n = 0;
+    for (auto& [scr, path] : screens)
+        if (!idForPath.count(path))
+        {
+            idForPath[path] = L"w" + std::to_wstring(++n);
+            fwprintf(f, L"\n[wallpaper %s]\npath = %s\ntitle = %s\n", idForPath[path].c_str(), path.c_str(), StemOf(path).c_str());
+        }
+    for (auto& [scr, path] : screens)
+        fwprintf(f, L"\n[screen %s]\nwallpaper = %s\n", scr.c_str(), idForPath[path].c_str());
     fclose(f);
 }
 
-static bool IsAutoStartEnabled()
+// ===========================================================================
+// Screens and what they show
+// ===========================================================================
+struct GifFrame { std::vector<uint32_t> pixels; UINT delayMs; };
+
+struct Screen
 {
-    wchar_t buf[MAX_PATH + 32] = {};
-    DWORD sz = sizeof(buf);
-    return RegGetValueW(HKEY_CURRENT_USER, RUN_KEY, APP_NAME, RRF_RT_REG_SZ, nullptr, buf, &sz) == ERROR_SUCCESS;
+    std::wstring id;                 // \\.\DISPLAY1, or SPAN_ID for the spanning window
+    HMONITOR     mon = nullptr;
+    RECT         rc = {};
+    bool         primary = false;
+    int          number = 0;
+
+    HWND             wnd = nullptr;
+    IDXGISwapChain1* swap = nullptr;
+    volatile LONG    needResize = 0;
+    volatile LONG    needRedraw = 0;  // draw once more (static content, resize, settings change)
+
+    // Content
+    std::wstring     wallId;          // what's loaded now
+    Wallpaper        wall;            // copy of its settings
+    Kind             kind = Kind::None;
+    PlayState        state = PlayState::Unloaded;
+    bool             failed = false;
+    std::wstring     failedPath;
+
+    IMFMediaEngine*  engine = nullptr;
+    UINT             serial = 0;
+    UINT             vw = 0, vh = 0;
+    double           resumeAt = 0.0;
+    std::wstring     resumeFor;       // wallpaper id resumeAt belongs to
+
+    ID3D11Texture2D*          srcTex = nullptr;    // image / gif frame / video intermediate
+    ID3D11ShaderResourceView* srcSrv = nullptr;
+    UINT                      srcW = 0, srcH = 0;
+
+    std::vector<GifFrame> gif;
+    size_t     gifIndex = 0;
+    ULONGLONG  gifNextTick = 0;
+
+    ULONGLONG    pausedSince = 0;     // when this screen last stopped animating
+
+    // Playlist rotation
+    std::wstring playlistId;
+    size_t       playlistPos = 0;
+    ULONGLONG    playlistSwitchAt = 0;
+};
+
+static std::vector<std::unique_ptr<Screen>> g_screens;   // real monitors
+static std::unique_ptr<Screen> g_span;                   // one window across all monitors
+static CRITICAL_SECTION g_lock;
+static UINT g_nextSerial = 1;
+
+static HINSTANCE g_hInst = nullptr;
+static HWND      g_hwnd = nullptr;
+static HICON     g_iconSmall = nullptr;
+static UINT      g_wmTaskbarCreated = 0, g_wmReload = 0;
+static HWINEVENTHOOK g_hookFg = nullptr, g_hookMin = nullptr;
+static HPOWERNOTIFY  g_displayNotify = nullptr;
+
+static bool g_locked = false, g_displayOff = false, g_gameRunning = false;
+static const Rule* g_activeRule = nullptr;
+static std::wstring g_activeRuleExe;
+
+static ID3D11Device*         g_d3d = nullptr;
+static ID3D11DeviceContext*  g_ctx = nullptr;
+static IMFDXGIDeviceManager* g_dxgiMgr = nullptr;
+static UINT                  g_dxgiToken = 0;
+static ID3D11VertexShader*   g_vs = nullptr;
+static ID3D11PixelShader*    g_ps = nullptr;
+static ID3D11Buffer*         g_cb = nullptr;
+static ID3D11SamplerState*   g_sampler = nullptr;
+static IWICImagingFactory*   g_wic = nullptr;
+
+static HANDLE g_renderThread = nullptr, g_renderWake = nullptr, g_renderStop = nullptr;
+
+static std::vector<Screen*> ActiveScreens()
+{
+    std::vector<Screen*> v;
+    if (g_span) v.push_back(g_span.get());
+    for (auto& s : g_screens) v.push_back(s.get());
+    return v;
 }
 
-static void SetAutoStart(bool enable)
-{
-    if (enable)
-    {
-        wchar_t cmd[MAX_PATH + 32];
-        _snwprintf_s(cmd, _countof(cmd), _TRUNCATE, L"\"%s\" --minimized", g_exePath);
-        RegSetKeyValueW(HKEY_CURRENT_USER, RUN_KEY, APP_NAME, REG_SZ, cmd,
-            static_cast<DWORD>((wcslen(cmd) + 1) * sizeof(wchar_t)));
-    }
-    else
-    {
-        RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN_KEY, APP_NAME);
-    }
-}
-
-// ---------------------------------------------------------------------------
+// ===========================================================================
 // Tray
-// ---------------------------------------------------------------------------
+// ===========================================================================
 static void AddTrayIcon()
 {
     NOTIFYICONDATAW nid = { sizeof(nid) };
@@ -266,29 +439,23 @@ static void ShowBalloon(const wchar_t* title, const wchar_t* text)
     Shell_NotifyIconW(NIM_MODIFY, &nid);
 }
 
-// ---------------------------------------------------------------------------
+// ===========================================================================
 // Desktop host: windows go behind the desktop icons
-// ---------------------------------------------------------------------------
-// Windows 11 24H2+: Progman { SHELLDLL_DefView (icons), WorkerW (static wallpaper) }
-//   -> our windows become children of Progman, just below the icons.
-// Older builds: icons live in a top-level WorkerW; the wallpaper WorkerW follows it.
+// ===========================================================================
 static HWND FindDesktopHost(HWND* insertAfter)
 {
     *insertAfter = HWND_BOTTOM;
     HWND progman = FindWindowW(L"Progman", nullptr);
     if (!progman) return nullptr;
-
     DWORD_PTR res = 0;
     SendMessageTimeoutW(progman, 0x052C, 0xD, 0x1, SMTO_NORMAL, 1000, &res);
     SendMessageTimeoutW(progman, 0x052C, 0, 0, SMTO_NORMAL, 1000, &res);
 
+    // Windows 11 24H2+: Progman { SHELLDLL_DefView, WorkerW } -> just below the icons.
     HWND defView = FindWindowExW(progman, nullptr, L"SHELLDLL_DefView", nullptr);
-    if (defView && FindWindowExW(progman, nullptr, L"WorkerW", nullptr))
-    {
-        *insertAfter = defView;
-        return progman;
-    }
+    if (defView && FindWindowExW(progman, nullptr, L"WorkerW", nullptr)) { *insertAfter = defView; return progman; }
 
+    // Older builds: the wallpaper WorkerW follows the one holding the icons.
     HWND worker = nullptr;
     EnumWindows([](HWND top, LPARAM lp) -> BOOL {
         if (FindWindowExW(top, nullptr, L"SHELLDLL_DefView", nullptr))
@@ -304,8 +471,7 @@ static HWND FindDesktopHost(HWND* insertAfter)
 static void RepaintDesktop()
 {
     HWND progman = FindWindowW(L"Progman", nullptr);
-    if (progman)
-        RedrawWindow(progman, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+    if (progman) RedrawWindow(progman, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
 }
 
 static bool AttachScreenWindow(Screen& s)
@@ -323,18 +489,178 @@ static bool AttachScreenWindow(Screen& s)
     SetParent(s.wnd, host);
     LONG_PTR style = GetWindowLongPtrW(s.wnd, GWL_STYLE);
     SetWindowLongPtrW(s.wnd, GWL_STYLE, (style & ~WS_POPUP) | WS_CHILD | WS_CLIPSIBLINGS);
-
     RECT rc = s.rc;
     MapWindowPoints(nullptr, host, reinterpret_cast<POINT*>(&rc), 2);
-    SetWindowPos(s.wnd, insertAfter, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top,
-        SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    SetWindowPos(s.wnd, insertAfter, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, SWP_NOACTIVATE | SWP_FRAMECHANGED);
     InterlockedExchange(&s.needResize, 1);
+    InterlockedExchange(&s.needRedraw, 1);
     return true;
 }
 
-// ---------------------------------------------------------------------------
-// Media Foundation
-// ---------------------------------------------------------------------------
+// ===========================================================================
+// GPU: one shared device, one tiny shader for fit/fill + brightness/saturation
+// ===========================================================================
+static const char* kShader = R"(
+cbuffer P : register(b0) { float4 uvRect; float brightness; float saturation; float2 pad; };
+Texture2D tex : register(t0);
+SamplerState smp : register(s0);
+struct VSOut { float4 pos : SV_Position; float2 uv : TEXCOORD0; };
+VSOut VS(uint id : SV_VertexID)
+{
+    float2 t = float2((id << 1) & 2, id & 2);
+    VSOut o;
+    o.pos = float4(t * float2(2, -2) + float2(-1, 1), 0, 1);
+    o.uv = uvRect.xy + t * (uvRect.zw - uvRect.xy);
+    return o;
+}
+float4 PS(VSOut i) : SV_Target
+{
+    float3 c = tex.Sample(smp, i.uv).rgb;
+    float l = dot(c, float3(0.2126, 0.7152, 0.0722));
+    c = lerp(float3(l, l, l), c, saturation) * brightness;
+    return float4(saturate(c), 1);
+}
+)";
+
+struct ShaderParams { float uvRect[4]; float brightness, saturation, pad[2]; };
+
+static bool EnsureD3D()
+{
+    if (g_dxgiMgr) return true;
+    const D3D_FEATURE_LEVEL levels[] = { D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0 };
+    if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
+        D3D11_CREATE_DEVICE_VIDEO_SUPPORT | D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+        levels, ARRAYSIZE(levels), D3D11_SDK_VERSION, &g_d3d, nullptr, &g_ctx)))
+        return false;
+    ID3D10Multithread* mt = nullptr;
+    if (SUCCEEDED(g_d3d->QueryInterface(IID_PPV_ARGS(&mt)))) { mt->SetMultithreadProtected(TRUE); mt->Release(); }
+
+    ID3DBlob* vsb = nullptr; ID3DBlob* psb = nullptr;
+    bool ok = SUCCEEDED(D3DCompile(kShader, strlen(kShader), "sf", nullptr, nullptr, "VS", "vs_4_0", 0, 0, &vsb, nullptr)) &&
+              SUCCEEDED(D3DCompile(kShader, strlen(kShader), "sf", nullptr, nullptr, "PS", "ps_4_0", 0, 0, &psb, nullptr)) &&
+              SUCCEEDED(g_d3d->CreateVertexShader(vsb->GetBufferPointer(), vsb->GetBufferSize(), nullptr, &g_vs)) &&
+              SUCCEEDED(g_d3d->CreatePixelShader(psb->GetBufferPointer(), psb->GetBufferSize(), nullptr, &g_ps));
+    SafeRelease(vsb);
+    SafeRelease(psb);
+    D3D11_BUFFER_DESC bd = { sizeof(ShaderParams), D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0 };
+    D3D11_SAMPLER_DESC sd = {};
+    sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+    sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+    sd.MaxLOD = D3D11_FLOAT32_MAX;
+    ok = ok && SUCCEEDED(g_d3d->CreateBuffer(&bd, nullptr, &g_cb)) && SUCCEEDED(g_d3d->CreateSamplerState(&sd, &g_sampler)) &&
+         SUCCEEDED(MFCreateDXGIDeviceManager(&g_dxgiToken, &g_dxgiMgr)) && SUCCEEDED(g_dxgiMgr->ResetDevice(g_d3d, g_dxgiToken));
+    if (!ok)
+    {
+        SafeRelease(g_dxgiMgr); SafeRelease(g_sampler); SafeRelease(g_cb); SafeRelease(g_ps); SafeRelease(g_vs);
+        SafeRelease(g_ctx); SafeRelease(g_d3d);
+    }
+    return ok;
+}
+
+static void ReleaseD3D()
+{
+    SafeRelease(g_dxgiMgr); SafeRelease(g_sampler); SafeRelease(g_cb); SafeRelease(g_ps); SafeRelease(g_vs);
+    SafeRelease(g_ctx); SafeRelease(g_d3d);
+}
+
+static bool CreateSwapChain(Screen& s)
+{
+    if (s.swap) return true;
+    RECT rc;
+    GetClientRect(s.wnd, &rc);
+    IDXGIDevice* dev = nullptr; IDXGIAdapter* adapter = nullptr; IDXGIFactory2* factory = nullptr;
+    HRESULT hr = g_d3d->QueryInterface(IID_PPV_ARGS(&dev));
+    if (SUCCEEDED(hr)) hr = dev->GetAdapter(&adapter);
+    if (SUCCEEDED(hr)) hr = adapter->GetParent(IID_PPV_ARGS(&factory));
+    if (SUCCEEDED(hr))
+    {
+        DXGI_SWAP_CHAIN_DESC1 sd = {};
+        sd.Width = std::max<LONG>(rc.right, 1);
+        sd.Height = std::max<LONG>(rc.bottom, 1);
+        sd.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        sd.SampleDesc.Count = 1;
+        sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+        sd.BufferCount = 2;
+        sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+        hr = factory->CreateSwapChainForHwnd(g_d3d, s.wnd, &sd, nullptr, nullptr, &s.swap);
+    }
+    SafeRelease(factory); SafeRelease(adapter); SafeRelease(dev);
+    return SUCCEEDED(hr);
+}
+
+static bool MakeSourceTexture(Screen& s, UINT w, UINT h, bool renderTarget, const void* initial)
+{
+    SafeRelease(s.srcSrv);
+    SafeRelease(s.srcTex);
+    D3D11_TEXTURE2D_DESC td = {};
+    td.Width = w; td.Height = h; td.MipLevels = 1; td.ArraySize = 1;
+    td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    td.SampleDesc.Count = 1;
+    td.Usage = D3D11_USAGE_DEFAULT;
+    td.BindFlags = D3D11_BIND_SHADER_RESOURCE | (renderTarget ? D3D11_BIND_RENDER_TARGET : 0);
+    D3D11_SUBRESOURCE_DATA init = { initial, w * 4, 0 };
+    if (FAILED(g_d3d->CreateTexture2D(&td, initial ? &init : nullptr, &s.srcTex))) return false;
+    if (FAILED(g_d3d->CreateShaderResourceView(s.srcTex, nullptr, &s.srcSrv))) { SafeRelease(s.srcTex); return false; }
+    s.srcW = w; s.srcH = h;
+    return true;
+}
+
+// Draw s.srcSrv into the back buffer with fill/fit and colour adjustments, then present.
+static void DrawSourceAndPresent(Screen& s)
+{
+    if (!s.swap || !s.srcSrv) return;
+    ID3D11Texture2D* back = nullptr;
+    if (FAILED(s.swap->GetBuffer(0, IID_PPV_ARGS(&back)))) return;
+    D3D11_TEXTURE2D_DESC bd;
+    back->GetDesc(&bd);
+    ID3D11RenderTargetView* rtv = nullptr;
+    if (FAILED(g_d3d->CreateRenderTargetView(back, nullptr, &rtv))) { back->Release(); return; }
+
+    float black[4] = { 0, 0, 0, 1 };
+    g_ctx->ClearRenderTargetView(rtv, black);
+
+    float dstW = static_cast<float>(bd.Width), dstH = static_cast<float>(bd.Height);
+    float srcA = static_cast<float>(s.srcW) / std::max(1u, s.srcH), dstA = dstW / std::max(1.f, dstH);
+    ShaderParams p = { { 0, 0, 1, 1 }, static_cast<float>(s.wall.brightness), static_cast<float>(s.wall.saturation), { 0, 0 } };
+    D3D11_VIEWPORT vp = { 0, 0, dstW, dstH, 0, 1 };
+    if (s.kind != Kind::Video)   // video is already fitted by Media Foundation
+    {
+        if (s.wall.fill)
+        {
+            if (srcA > dstA) { float v = dstA / srcA; p.uvRect[0] = (1 - v) / 2; p.uvRect[2] = p.uvRect[0] + v; }
+            else if (srcA < dstA) { float v = srcA / dstA; p.uvRect[1] = (1 - v) / 2; p.uvRect[3] = p.uvRect[1] + v; }
+        }
+        else
+        {
+            if (srcA > dstA) { vp.Height = dstW / srcA; vp.TopLeftY = (dstH - vp.Height) / 2; }
+            else { vp.Width = dstH * srcA; vp.TopLeftX = (dstW - vp.Width) / 2; }
+        }
+    }
+    g_ctx->UpdateSubresource(g_cb, 0, nullptr, &p, 0, 0);
+    g_ctx->OMSetRenderTargets(1, &rtv, nullptr);
+    g_ctx->RSSetViewports(1, &vp);
+    g_ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    g_ctx->IASetInputLayout(nullptr);
+    g_ctx->VSSetShader(g_vs, nullptr, 0);
+    g_ctx->PSSetShader(g_ps, nullptr, 0);
+    g_ctx->VSSetConstantBuffers(0, 1, &g_cb);
+    g_ctx->PSSetConstantBuffers(0, 1, &g_cb);
+    g_ctx->PSSetShaderResources(0, 1, &s.srcSrv);
+    g_ctx->PSSetSamplers(0, 1, &g_sampler);
+    g_ctx->Draw(3, 0);
+    ID3D11ShaderResourceView* none = nullptr;
+    g_ctx->PSSetShaderResources(0, 1, &none);
+    g_ctx->OMSetRenderTargets(0, nullptr, nullptr);
+    rtv->Release();
+    back->Release();
+    s.swap->Present(0, 0);
+}
+
+static bool NeedsColorPass(const Wallpaper& w) { return std::abs(w.brightness - 1.0) > 0.01 || std::abs(w.saturation - 1.0) > 0.01; }
+
+// ===========================================================================
+// Media Foundation (video)
+// ===========================================================================
 class EngineNotify : public IMFMediaEngineNotify
 {
 public:
@@ -351,13 +677,7 @@ public:
         return E_NOINTERFACE;
     }
     STDMETHODIMP_(ULONG) AddRef() override { return InterlockedIncrement(&m_ref); }
-    STDMETHODIMP_(ULONG) Release() override
-    {
-        ULONG r = InterlockedDecrement(&m_ref);
-        if (!r) delete this;
-        return r;
-    }
-    // Runs on a Media Foundation thread: forward to the UI thread by serial, never by pointer.
+    STDMETHODIMP_(ULONG) Release() override { ULONG r = InterlockedDecrement(&m_ref); if (!r) delete this; return r; }
     STDMETHODIMP EventNotify(DWORD event, DWORD_PTR, DWORD param2) override
     {
         if (event == MF_MEDIA_ENGINE_EVENT_LOADEDMETADATA || event == MF_MEDIA_ENGINE_EVENT_FORMATCHANGE)
@@ -371,64 +691,307 @@ private:
     UINT m_serial;
 };
 
-static bool EnsureD3D()
+static bool OpenVideo(Screen& s)
 {
-    if (g_dxgiMgr) return true;
-    const D3D_FEATURE_LEVEL levels[] = { D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0,
-                                         D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0 };
-    if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
-        D3D11_CREATE_DEVICE_VIDEO_SUPPORT | D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-        levels, ARRAYSIZE(levels), D3D11_SDK_VERSION, &g_d3d, nullptr, nullptr)))
-        return false;
-    ID3D10Multithread* mt = nullptr;
-    if (SUCCEEDED(g_d3d->QueryInterface(IID_PPV_ARGS(&mt)))) { mt->SetMultithreadProtected(TRUE); mt->Release(); }
-    if (FAILED(MFCreateDXGIDeviceManager(&g_dxgiToken, &g_dxgiMgr))) { SafeRelease(g_d3d); return false; }
-    if (FAILED(g_dxgiMgr->ResetDevice(g_d3d, g_dxgiToken))) { SafeRelease(g_dxgiMgr); SafeRelease(g_d3d); return false; }
+    IMFMediaEngineClassFactory* factory = nullptr;
+    IMFAttributes* attrs = nullptr;
+    IMFMediaEngine* engine = nullptr;
+    UINT serial = g_nextSerial++;
+    EngineNotify* notify = new EngineNotify(serial);
+    HRESULT hr = CoCreateInstance(CLSID_MFMediaEngineClassFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory));
+    if (SUCCEEDED(hr)) hr = MFCreateAttributes(&attrs, 3);
+    if (SUCCEEDED(hr)) hr = attrs->SetUnknown(MF_MEDIA_ENGINE_DXGI_MANAGER, g_dxgiMgr);
+    if (SUCCEEDED(hr)) hr = attrs->SetUnknown(MF_MEDIA_ENGINE_CALLBACK, notify);
+    if (SUCCEEDED(hr)) hr = attrs->SetUINT32(MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM);
+    if (SUCCEEDED(hr)) hr = factory->CreateInstance(0, attrs, &engine);
+    SafeRelease(attrs);
+    SafeRelease(factory);
+    notify->Release();
+    if (FAILED(hr) || !engine) { SafeRelease(engine); return false; }
+
+    engine->SetMuted(!(g_cfg.sound && (s.primary || &s == g_span.get())));
+    engine->SetVolume(s.wall.volume);
+    engine->SetLoop(TRUE);
+    engine->SetAutoPlay(FALSE);
+    engine->SetDefaultPlaybackRate(s.wall.speed);
+    engine->SetPlaybackRate(s.wall.speed);
+    BSTR url = SysAllocString(s.wall.path.c_str());
+    hr = url ? engine->SetSource(url) : E_OUTOFMEMORY;
+    SysFreeString(url);
+    if (FAILED(hr)) { engine->Shutdown(); engine->Release(); return false; }
+    if (s.resumeFor == s.wallId && s.resumeAt > 0.0) engine->SetCurrentTime(s.resumeAt);
+    EnterCriticalSection(&g_lock);
+    s.engine = engine;
+    s.serial = serial;
+    LeaveCriticalSection(&g_lock);
     return true;
 }
 
-static void ReleaseD3D() { SafeRelease(g_dxgiMgr); SafeRelease(g_d3d); }
-
-static bool CreateSwapChain(Screen& s)
+// ===========================================================================
+// WIC (images and animated GIFs)
+// ===========================================================================
+static bool DecodeImage(const std::wstring& path, std::vector<uint32_t>& px, UINT& w, UINT& h)
 {
-    RECT rc;
-    GetClientRect(s.wnd, &rc);
-    IDXGIDevice* dev = nullptr;
-    IDXGIAdapter* adapter = nullptr;
-    IDXGIFactory2* factory = nullptr;
-    HRESULT hr = g_d3d->QueryInterface(IID_PPV_ARGS(&dev));
-    if (SUCCEEDED(hr)) hr = dev->GetAdapter(&adapter);
-    if (SUCCEEDED(hr)) hr = adapter->GetParent(IID_PPV_ARGS(&factory));
-    if (SUCCEEDED(hr))
+    if (!g_wic) return false;
+    IWICBitmapDecoder* dec = nullptr; IWICBitmapFrameDecode* frame = nullptr; IWICFormatConverter* conv = nullptr;
+    IWICBitmapScaler* scaler = nullptr;
+    bool ok = SUCCEEDED(g_wic->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &dec)) &&
+              SUCCEEDED(dec->GetFrame(0, &frame)) && SUCCEEDED(frame->GetSize(&w, &h)) && w && h;
+    IWICBitmapSource* src = frame;
+    const UINT maxSide = 8192;   // what any D3D11 GPU accepts
+    if (ok && (w > maxSide || h > maxSide))
     {
-        DXGI_SWAP_CHAIN_DESC1 sd = {};
-        sd.Width = std::max<LONG>(rc.right, 1);
-        sd.Height = std::max<LONG>(rc.bottom, 1);
-        sd.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-        sd.SampleDesc.Count = 1;
-        sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-        sd.BufferCount = 2;
-        sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
-        hr = factory->CreateSwapChainForHwnd(g_d3d, s.wnd, &sd, nullptr, nullptr, &s.swap);
+        double k = static_cast<double>(maxSide) / std::max(w, h);
+        UINT nw = std::max(1u, static_cast<UINT>(w * k)), nh = std::max(1u, static_cast<UINT>(h * k));
+        ok = SUCCEEDED(g_wic->CreateBitmapScaler(&scaler)) && SUCCEEDED(scaler->Initialize(frame, nw, nh, WICBitmapInterpolationModeFant));
+        src = scaler; w = nw; h = nh;
     }
-    SafeRelease(factory);
-    SafeRelease(adapter);
-    SafeRelease(dev);
-    return SUCCEEDED(hr);
+    ok = ok && SUCCEEDED(g_wic->CreateFormatConverter(&conv)) &&
+         SUCCEEDED(conv->Initialize(src, GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom));
+    if (ok)
+    {
+        px.resize(static_cast<size_t>(w) * h);
+        ok = SUCCEEDED(conv->CopyPixels(nullptr, w * 4, w * h * 4, reinterpret_cast<BYTE*>(px.data())));
+    }
+    SafeRelease(conv); SafeRelease(scaler); SafeRelease(frame); SafeRelease(dec);
+    return ok;
 }
 
-// "Fill": crop the video to the screen's shape. "Fit": whole video, black bars.
-static MFVideoNormalizedRect SourceCrop(const Screen& s, UINT dstW, UINT dstH)
+static UINT GetMetaUInt(IWICMetadataQueryReader* q, const wchar_t* name, UINT def)
 {
-    MFVideoNormalizedRect src = { 0.f, 0.f, 1.f, 1.f };
-    if (g_cfg.fit == FitMode::Fit || !s.vw || !s.vh || !dstW || !dstH) return src;
-    float va = static_cast<float>(s.vw) / s.vh, da = static_cast<float>(dstW) / dstH;
-    if (va > da) { float v = da / va; src.left = (1.f - v) / 2.f; src.right = src.left + v; }
-    else if (va < da) { float v = va / da; src.top = (1.f - v) / 2.f; src.bottom = src.top + v; }
-    return src;
+    PROPVARIANT v; PropVariantInit(&v);
+    UINT r = def;
+    if (SUCCEEDED(q->GetMetadataByName(name, &v)))
+    {
+        if (v.vt == VT_UI2) r = v.uiVal; else if (v.vt == VT_UI1) r = v.bVal; else if (v.vt == VT_UI4) r = v.ulVal;
+    }
+    PropVariantClear(&v);
+    return r;
 }
 
-// One thread for all screens: a GPU copy + Present per new frame, then sleep.
+// Decode and composite every GIF frame (handles offsets and disposal), capped in memory.
+static bool DecodeGif(const std::wstring& path, std::vector<GifFrame>& frames, UINT& w, UINT& h)
+{
+    if (!g_wic) return false;
+    IWICBitmapDecoder* dec = nullptr;
+    if (FAILED(g_wic->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &dec))) return false;
+    UINT count = 0;
+    dec->GetFrameCount(&count);
+    IWICMetadataQueryReader* gq = nullptr;
+    w = h = 0;
+    if (SUCCEEDED(dec->GetMetadataQueryReader(&gq)))
+    {
+        w = GetMetaUInt(gq, L"/logscrdesc/Width", 0);
+        h = GetMetaUInt(gq, L"/logscrdesc/Height", 0);
+        gq->Release();
+    }
+    if (!w || !h) { IWICBitmapFrameDecode* f0 = nullptr; if (SUCCEEDED(dec->GetFrame(0, &f0))) { f0->GetSize(&w, &h); f0->Release(); } }
+    if (!w || !h || !count || w > 8192 || h > 8192) { dec->Release(); return false; }
+
+    const size_t maxBytes = 256ull * 1024 * 1024;
+    std::vector<uint32_t> canvas(static_cast<size_t>(w) * h, 0), previous;
+    for (UINT i = 0; i < count && (frames.size() + 1) * canvas.size() * 4 <= maxBytes; ++i)
+    {
+        IWICBitmapFrameDecode* fr = nullptr; IWICFormatConverter* conv = nullptr; IWICMetadataQueryReader* q = nullptr;
+        if (FAILED(dec->GetFrame(i, &fr))) break;
+        UINT fx = 0, fy = 0, fw = 0, fh = 0, delay = 10, disposal = 0;
+        fr->GetSize(&fw, &fh);
+        if (SUCCEEDED(fr->GetMetadataQueryReader(&q)))
+        {
+            fx = GetMetaUInt(q, L"/imgdesc/Left", 0);
+            fy = GetMetaUInt(q, L"/imgdesc/Top", 0);
+            delay = GetMetaUInt(q, L"/grctlext/Delay", 10);
+            disposal = GetMetaUInt(q, L"/grctlext/Disposal", 0);
+            q->Release();
+        }
+        if (disposal == 3) previous = canvas;
+        std::vector<uint32_t> part(static_cast<size_t>(fw) * fh);
+        bool ok = fw && fh && SUCCEEDED(g_wic->CreateFormatConverter(&conv)) &&
+                  SUCCEEDED(conv->Initialize(fr, GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom)) &&
+                  SUCCEEDED(conv->CopyPixels(nullptr, fw * 4, fw * fh * 4, reinterpret_cast<BYTE*>(part.data())));
+        SafeRelease(conv);
+        fr->Release();
+        if (!ok) break;
+        for (UINT y = 0; y < fh && fy + y < h; ++y)
+            for (UINT x = 0; x < fw && fx + x < w; ++x)
+            {
+                uint32_t p = part[static_cast<size_t>(y) * fw + x];
+                if (p >> 24) canvas[static_cast<size_t>(fy + y) * w + fx + x] = p;
+            }
+        GifFrame gf;
+        gf.pixels = canvas;
+        for (auto& p : gf.pixels) p |= 0xFF000000;   // transparent areas show black
+        gf.delayMs = std::max(20u, delay * 10);
+        frames.push_back(std::move(gf));
+        if (disposal == 2)
+        {
+            for (UINT y = 0; y < fh && fy + y < h; ++y)
+                for (UINT x = 0; x < fw && fx + x < w; ++x) canvas[static_cast<size_t>(fy + y) * w + fx + x] = 0;
+        }
+        else if (disposal == 3 && !previous.empty()) canvas = previous;
+    }
+    dec->Release();
+    return !frames.empty();
+}
+
+// ===========================================================================
+// Loading / unloading a screen's content
+// ===========================================================================
+static void UnloadContent(Screen& s)
+{
+    EnterCriticalSection(&g_lock);
+    if (s.engine)
+    {
+        s.resumeAt = s.engine->GetCurrentTime();
+        s.resumeFor = s.wallId;
+        s.engine->Shutdown();
+        SafeRelease(s.engine);
+    }
+    SafeRelease(s.srcSrv);
+    SafeRelease(s.srcTex);
+    if (g_ctx) g_ctx->OMSetRenderTargets(0, nullptr, nullptr);
+    SafeRelease(s.swap);
+    s.gif.clear();
+    s.gif.shrink_to_fit();
+    s.kind = Kind::None;
+    s.state = PlayState::Unloaded;
+    s.serial = 0;
+    s.vw = s.vh = 0;
+    s.wallId.clear();
+    LeaveCriticalSection(&g_lock);
+}
+
+static void DestroyScreenWindow(Screen& s)
+{
+    UnloadContent(s);
+    if (s.wnd) { DestroyWindow(s.wnd); s.wnd = nullptr; }
+}
+
+static bool LoadContent(Screen& s, const Wallpaper& w)
+{
+    EnterCriticalSection(&g_lock);
+    bool ok = EnsureD3D();
+    LeaveCriticalSection(&g_lock);
+    if (!ok || !AttachScreenWindow(s)) return false;
+    EnterCriticalSection(&g_lock);
+    s.wall = w;
+    s.wallId = w.id;
+    s.kind = w.kind;
+    ok = CreateSwapChain(s);
+    LeaveCriticalSection(&g_lock);
+    if (!ok) { UnloadContent(s); return false; }
+
+    if (w.kind == Kind::Video)
+    {
+        ok = OpenVideo(s);
+    }
+    else if (w.kind == Kind::Image)
+    {
+        std::vector<uint32_t> px; UINT iw = 0, ih = 0;
+        ok = DecodeImage(w.path, px, iw, ih);
+        EnterCriticalSection(&g_lock);
+        ok = ok && MakeSourceTexture(s, iw, ih, false, px.data());
+        if (ok) InterlockedExchange(&s.needRedraw, 1);
+        LeaveCriticalSection(&g_lock);
+    }
+    else
+    {
+        std::vector<GifFrame> frames; UINT gw = 0, gh = 0;
+        ok = DecodeGif(w.path, frames, gw, gh);
+        EnterCriticalSection(&g_lock);
+        ok = ok && MakeSourceTexture(s, gw, gh, false, frames[0].pixels.data());
+        if (ok) { s.gif = std::move(frames); s.gifIndex = 0; s.gifNextTick = 0; InterlockedExchange(&s.needRedraw, 1); }
+        LeaveCriticalSection(&g_lock);
+    }
+    if (!ok) UnloadContent(s);
+    return ok;
+}
+
+// Live changes that don't need a reload (speed, volume, colour, fit).
+static void ApplyLiveSettings(Screen& s, const Wallpaper& w)
+{
+    EnterCriticalSection(&g_lock);
+    s.wall = w;
+    if (s.engine)
+    {
+        s.engine->SetMuted(!(g_cfg.sound && (s.primary || &s == g_span.get())));
+        s.engine->SetVolume(w.volume);
+        s.engine->SetDefaultPlaybackRate(w.speed);
+        s.engine->SetPlaybackRate(w.speed);
+    }
+    InterlockedExchange(&s.needRedraw, 1);
+    LeaveCriticalSection(&g_lock);
+}
+
+// ===========================================================================
+// Render thread: one GPU copy + Present per new frame, then sleep
+// ===========================================================================
+static void RenderScreen(Screen& s)
+{
+    if (!s.swap) return;
+    if (InterlockedExchange(&s.needResize, 0))
+    {
+        RECT rc;
+        GetClientRect(s.wnd, &rc);
+        g_ctx->OMSetRenderTargets(0, nullptr, nullptr);
+        s.swap->ResizeBuffers(0, std::max<LONG>(rc.right, 1), std::max<LONG>(rc.bottom, 1), DXGI_FORMAT_UNKNOWN, 0);
+        if (s.kind == Kind::Video) { SafeRelease(s.srcSrv); SafeRelease(s.srcTex); }
+        InterlockedExchange(&s.needRedraw, 1);
+    }
+
+    if (s.kind == Kind::Image)
+    {
+        if (InterlockedExchange(&s.needRedraw, 0)) DrawSourceAndPresent(s);
+        return;
+    }
+    if (s.kind == Kind::Gif)
+    {
+        bool redraw = InterlockedExchange(&s.needRedraw, 0) != 0;
+        ULONGLONG now = GetTickCount64();
+        if (s.state == PlayState::Playing && s.gif.size() > 1 && now >= s.gifNextTick)
+        {
+            double speed = std::max(0.25, s.wall.speed);
+            s.gifIndex = (s.gifIndex + 1) % s.gif.size();
+            s.gifNextTick = now + static_cast<ULONGLONG>(s.gif[s.gifIndex].delayMs / speed);
+            g_ctx->UpdateSubresource(s.srcTex, 0, nullptr, s.gif[s.gifIndex].pixels.data(), s.srcW * 4, 0);
+            redraw = true;
+        }
+        if (redraw) DrawSourceAndPresent(s);
+        return;
+    }
+    if (s.kind == Kind::Video && s.engine)
+    {
+        bool redraw = InterlockedExchange(&s.needRedraw, 0) != 0;
+        LONGLONG pts = 0;
+        bool newFrame = s.state == PlayState::Playing && s.engine->OnVideoStreamTick(&pts) == S_OK;
+        if (!newFrame && !redraw) return;
+        ID3D11Texture2D* back = nullptr;
+        if (FAILED(s.swap->GetBuffer(0, IID_PPV_ARGS(&back)))) return;
+        D3D11_TEXTURE2D_DESC bd;
+        back->GetDesc(&bd);
+        MFVideoNormalizedRect src = { 0, 0, 1, 1 };
+        if (s.wall.fill && s.vw && s.vh)
+        {
+            float va = static_cast<float>(s.vw) / s.vh, da = static_cast<float>(bd.Width) / bd.Height;
+            if (va > da) { float v = da / va; src.left = (1 - v) / 2; src.right = src.left + v; }
+            else if (va < da) { float v = va / da; src.top = (1 - v) / 2; src.bottom = src.top + v; }
+        }
+        RECT dst = { 0, 0, static_cast<LONG>(bd.Width), static_cast<LONG>(bd.Height) };
+        MFARGB black = { 0, 0, 0, 255 };
+        if (NeedsColorPass(s.wall))
+        {
+            // Frame -> intermediate texture -> colour shader -> back buffer.
+            if (!s.srcTex || s.srcW != bd.Width || s.srcH != bd.Height) MakeSourceTexture(s, bd.Width, bd.Height, true, nullptr);
+            bool ok = s.srcTex && SUCCEEDED(s.engine->TransferVideoFrame(s.srcTex, &src, &dst, &black));
+            back->Release();
+            if (ok) DrawSourceAndPresent(s);
+            return;
+        }
+        if (SUCCEEDED(s.engine->TransferVideoFrame(back, &src, &dst, &black))) s.swap->Present(0, 0);
+        back->Release();
+    }
+}
+
 static DWORD WINAPI RenderThreadProc(LPVOID)
 {
     HANDLE waits[2] = { g_renderStop, g_renderWake };
@@ -436,30 +999,18 @@ static DWORD WINAPI RenderThreadProc(LPVOID)
     {
         if (WaitForMultipleObjects(2, waits, FALSE, INFINITE) == WAIT_OBJECT_0) break;
         EnterCriticalSection(&g_lock);
-        for (auto& sp : g_screens)
+        bool animating = false;
+        if (g_d3d)
         {
-            Screen& s = *sp;
-            if (s.state != PlayState::Playing || !s.engine || !s.swap) continue;
-            if (InterlockedExchange(&s.needResize, 0))
+            for (Screen* s : ActiveScreens())
             {
-                RECT rc;
-                GetClientRect(s.wnd, &rc);
-                s.swap->ResizeBuffers(0, std::max<LONG>(rc.right, 1), std::max<LONG>(rc.bottom, 1), DXGI_FORMAT_UNKNOWN, 0);
+                if (s->state == PlayState::Unloaded) continue;
+                RenderScreen(*s);
+                animating |= s->state == PlayState::Playing && (s->kind == Kind::Video || (s->kind == Kind::Gif && s->gif.size() > 1));
             }
-            LONGLONG pts = 0;
-            if (s.engine->OnVideoStreamTick(&pts) != S_OK) continue;
-            ID3D11Texture2D* back = nullptr;
-            if (FAILED(s.swap->GetBuffer(0, IID_PPV_ARGS(&back)))) continue;
-            D3D11_TEXTURE2D_DESC td;
-            back->GetDesc(&td);
-            MFVideoNormalizedRect src = SourceCrop(s, td.Width, td.Height);
-            RECT dst = { 0, 0, static_cast<LONG>(td.Width), static_cast<LONG>(td.Height) };
-            MFARGB black = { 0, 0, 0, 255 };
-            if (SUCCEEDED(s.engine->TransferVideoFrame(back, &src, &dst, &black)))
-                s.swap->Present(0, 0);
-            back->Release();
         }
         int fps = g_cfg.maxFps;
+        if (!animating) ResetEvent(g_renderWake);   // static content drawn: sleep until woken
         LeaveCriticalSection(&g_lock);
         if (WaitForSingleObject(g_renderStop, 1000 / std::max(1, fps)) == WAIT_OBJECT_0) break;
     }
@@ -486,71 +1037,11 @@ static void StopRenderThread()
     g_renderThread = nullptr;
 }
 
-static bool CreateEngine(Screen& s, const std::wstring& video)
-{
-    if (s.engine) return true;
-    if (!EnsureD3D()) return false;
+static void WakeRenderer() { if (g_renderWake) SetEvent(g_renderWake); }
 
-    IMFMediaEngineClassFactory* factory = nullptr;
-    IMFAttributes* attrs = nullptr;
-    IMFMediaEngine* engine = nullptr;
-    UINT serial = g_nextSerial++;
-    EngineNotify* notify = new EngineNotify(serial);
-    HRESULT hr = CoCreateInstance(CLSID_MFMediaEngineClassFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory));
-    if (SUCCEEDED(hr)) hr = MFCreateAttributes(&attrs, 3);
-    if (SUCCEEDED(hr)) hr = attrs->SetUnknown(MF_MEDIA_ENGINE_DXGI_MANAGER, g_dxgiMgr);
-    if (SUCCEEDED(hr)) hr = attrs->SetUnknown(MF_MEDIA_ENGINE_CALLBACK, notify);
-    if (SUCCEEDED(hr)) hr = attrs->SetUINT32(MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM);
-    if (SUCCEEDED(hr)) hr = factory->CreateInstance(0, attrs, &engine);
-    SafeRelease(attrs);
-    SafeRelease(factory);
-    notify->Release();
-    if (FAILED(hr) || !engine) { SafeRelease(engine); return false; }
-
-    engine->SetMuted(!(g_cfg.sound && s.primary));
-    engine->SetLoop(TRUE);
-    engine->SetAutoPlay(FALSE);
-    BSTR url = SysAllocString(video.c_str());
-    hr = url ? engine->SetSource(url) : E_OUTOFMEMORY;
-    SysFreeString(url);
-    if (FAILED(hr)) { engine->Shutdown(); engine->Release(); return false; }
-    if (s.resumeAt > 0.0) engine->SetCurrentTime(s.resumeAt);
-
-    StartRenderThread();
-    EnterCriticalSection(&g_lock);
-    s.engine = engine;
-    s.serial = serial;
-    bool ok = CreateSwapChain(s);
-    LeaveCriticalSection(&g_lock);
-    return ok;
-}
-
-static void DestroyEngine(Screen& s)
-{
-    if (!s.engine) return;
-    EnterCriticalSection(&g_lock);
-    s.resumeAt = s.engine->GetCurrentTime();
-    s.engine->Shutdown();
-    SafeRelease(s.engine);
-    SafeRelease(s.swap);       // frees the frame buffers (VRAM)
-    s.state = PlayState::Unloaded;
-    s.serial = 0;
-    s.vw = s.vh = 0;
-    LeaveCriticalSection(&g_lock);
-}
-
-static void DestroyScreen(Screen& s)
-{
-    DestroyEngine(s);
-    if (s.wnd) { DestroyWindow(s.wnd); s.wnd = nullptr; }
-}
-
-// ---------------------------------------------------------------------------
+// ===========================================================================
 // Monitors
-// ---------------------------------------------------------------------------
-static void RefreshUi();
-
-// Rebuild the screen list after start-up or a display change, keeping running screens.
+// ===========================================================================
 static void RebuildScreens()
 {
     struct Found { std::wstring id; HMONITOR mon; RECT rc; bool primary; };
@@ -559,58 +1050,47 @@ static void RebuildScreens()
         MONITORINFOEXW mi = {};
         mi.cbSize = sizeof(mi);
         if (GetMonitorInfoW(m, &mi))
-            reinterpret_cast<std::vector<Found>*>(lp)->push_back(
-                { mi.szDevice, m, mi.rcMonitor, (mi.dwFlags & MONITORINFOF_PRIMARY) != 0 });
+            reinterpret_cast<std::vector<Found>*>(lp)->push_back({ mi.szDevice, m, mi.rcMonitor, (mi.dwFlags & MONITORINFOF_PRIMARY) != 0 });
         return TRUE;
     }, reinterpret_cast<LPARAM>(&found));
     std::sort(found.begin(), found.end(), [](const Found& a, const Found& b) {
         return a.rc.left != b.rc.left ? a.rc.left < b.rc.left : a.rc.top < b.rc.top;
     });
 
-    // Drop screens that disappeared.
-    for (size_t i = 0; i < g_screens.size();)
-    {
-        bool still = std::any_of(found.begin(), found.end(), [&](const Found& f) { return f.id == g_screens[i]->id; });
-        if (still) { ++i; continue; }
-        DestroyScreen(*g_screens[i]);
-        EnterCriticalSection(&g_lock);
-        g_screens.erase(g_screens.begin() + i);
-        LeaveCriticalSection(&g_lock);
-    }
-
-    // Add new screens / update moved ones, in left-to-right order.
-    std::vector<std::unique_ptr<Screen>> ordered;
-    EnterCriticalSection(&g_lock);
+    std::vector<std::unique_ptr<Screen>> old = std::move(g_screens), ordered;
     for (size_t i = 0; i < found.size(); ++i)
     {
         std::unique_ptr<Screen> s;
-        for (auto& existing : g_screens)
-            if (existing && existing->id == found[i].id) { s = std::move(existing); break; }
+        for (auto& e : old) if (e && e->id == found[i].id) { s = std::move(e); break; }
         if (!s) { s = std::make_unique<Screen>(); s->id = found[i].id; }
-        bool moved = !EqualRect(&s->rc, &found[i].rc);
         s->mon = found[i].mon;
         s->rc = found[i].rc;
         s->primary = found[i].primary;
         s->number = static_cast<int>(i) + 1;
-        if (moved && s->wnd) s->needResize = 1;
         ordered.push_back(std::move(s));
     }
+    for (auto& e : old) if (e) DestroyScreenWindow(*e);   // unplugged screens
+    EnterCriticalSection(&g_lock);
     g_screens = std::move(ordered);
     LeaveCriticalSection(&g_lock);
 
-    for (auto& s : g_screens)
-        if (s->wnd) AttachScreenWindow(*s);   // re-position after a layout change
+    if (g_span)
+    {
+        RECT u = {};
+        for (auto& f : found) UnionRect(&u, &u, &f.rc);
+        g_span->rc = u;
+    }
+    for (Screen* s : ActiveScreens()) if (s->wnd) AttachScreenWindow(*s);
 }
 
-// ---------------------------------------------------------------------------
-// Should each screen play?
-// ---------------------------------------------------------------------------
+// ===========================================================================
+// Deciding what each screen shows and whether it plays
+// ===========================================================================
 static bool IsShellWindow(HWND h)
 {
     wchar_t cls[64] = {};
     GetClassNameW(h, cls, 64);
-    return !_wcsicmp(cls, L"Progman") || !_wcsicmp(cls, L"WorkerW") ||
-           !_wcsicmp(cls, L"Shell_TrayWnd") || !_wcsicmp(cls, L"Shell_SecondaryTrayWnd");
+    return !_wcsicmp(cls, L"Progman") || !_wcsicmp(cls, L"WorkerW") || !_wcsicmp(cls, L"Shell_TrayWnd") || !_wcsicmp(cls, L"Shell_SecondaryTrayWnd");
 }
 
 static bool IsCloaked(HWND h)
@@ -619,34 +1099,36 @@ static bool IsCloaked(HWND h)
     return SUCCEEDED(DwmGetWindowAttribute(h, DWMWA_CLOAKED, &c, sizeof(c))) && c;
 }
 
-// The monitor running a fullscreen game/video right now, or null.
+static bool IsOwnWindow(HWND h)
+{
+    DWORD pid = 0;
+    GetWindowThreadProcessId(h, &pid);
+    return pid == GetCurrentProcessId();
+}
+
 static HMONITOR FullscreenMonitor()
 {
     HWND fg = GetForegroundWindow();
     QUERY_USER_NOTIFICATION_STATE q = QUNS_ACCEPTS_NOTIFICATIONS;
-    bool d3dFull = SUCCEEDED(SHQueryUserNotificationState(&q)) &&
-                   (q == QUNS_RUNNING_D3D_FULL_SCREEN || q == QUNS_PRESENTATION_MODE);
-    if (d3dFull)
+    if (SUCCEEDED(SHQueryUserNotificationState(&q)) && (q == QUNS_RUNNING_D3D_FULL_SCREEN || q == QUNS_PRESENTATION_MODE))
     {
         HMONITOR m = fg ? MonitorFromWindow(fg, MONITOR_DEFAULTTONULL) : nullptr;
         return m ? m : MonitorFromPoint(POINT{ 0, 0 }, MONITOR_DEFAULTTOPRIMARY);
     }
-    if (!fg || fg == g_hwnd || fg == g_ui || IsShellWindow(fg) || IsIconic(fg)) return nullptr;
+    if (!fg || IsOwnWindow(fg) || IsShellWindow(fg) || IsIconic(fg)) return nullptr;
     HMONITOR m = MonitorFromWindow(fg, MONITOR_DEFAULTTONULL);
     MONITORINFO mi = { sizeof(mi) };
     RECT wr = {};
     if (!m || !GetMonitorInfoW(m, &mi) || !GetWindowRect(fg, &wr)) return nullptr;
-    bool covers = wr.left <= mi.rcMonitor.left && wr.top <= mi.rcMonitor.top &&
-                  wr.right >= mi.rcMonitor.right && wr.bottom >= mi.rcMonitor.bottom;
+    bool covers = wr.left <= mi.rcMonitor.left && wr.top <= mi.rcMonitor.top && wr.right >= mi.rcMonitor.right && wr.bottom >= mi.rcMonitor.bottom;
     return covers ? m : nullptr;
 }
 
-// Monitors fully hidden by a maximized window.
 static std::vector<HMONITOR> CoveredMonitors()
 {
     std::vector<HMONITOR> out;
     EnumWindows([](HWND h, LPARAM lp) -> BOOL {
-        if (!IsWindowVisible(h) || IsIconic(h) || !IsZoomed(h) || IsCloaked(h) || IsShellWindow(h) || h == g_ui) return TRUE;
+        if (!IsWindowVisible(h) || IsIconic(h) || !IsZoomed(h) || IsCloaked(h) || IsShellWindow(h)) return TRUE;
         HMONITOR m = MonitorFromWindow(h, MONITOR_DEFAULTTONULL);
         auto* v = reinterpret_cast<std::vector<HMONITOR>*>(lp);
         if (m && std::find(v->begin(), v->end(), m) == v->end()) v->push_back(m);
@@ -661,535 +1143,358 @@ static bool IsOnBatteryOrSaver()
     return GetSystemPowerStatus(&ps) && (ps.ACLineStatus == 0 || ps.SystemStatusFlag == 1);
 }
 
+static std::wstring ForegroundExe()
+{
+    HWND fg = GetForegroundWindow();
+    DWORD pid = 0;
+    if (!fg || !GetWindowThreadProcessId(fg, &pid) || !pid) return L"";
+    HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!p) return L"";
+    wchar_t path[MAX_PATH] = {};
+    DWORD n = MAX_PATH;
+    std::wstring r;
+    if (QueryFullProcessImageNameW(p, 0, path, &n)) r = Lower(FileNameOf(path));
+    CloseHandle(p);
+    return r;
+}
+
+static size_t ShuffledIndex(const Playlist& p, size_t pos)
+{
+    if (!p.shuffle || p.items.size() < 2) return pos % p.items.size();
+    // Deterministic shuffle per round so every item shows once per cycle.
+    std::vector<size_t> order(p.items.size());
+    for (size_t i = 0; i < order.size(); ++i) order[i] = i;
+    unsigned seed = static_cast<unsigned>(pos / order.size()) * 2654435761u + 17;
+    for (size_t i = order.size() - 1; i > 0; --i) { seed = seed * 1103515245u + 12345u; std::swap(order[i], order[seed % (i + 1)]); }
+    return order[pos % order.size()];
+}
+
+// Which wallpaper a screen should show right now (rule > playlist > fixed wallpaper).
+static std::wstring ResolveWallpaper(Screen& s, const std::wstring& playlistId, const std::wstring& fixedId)
+{
+    if (g_activeRule && g_activeRule->action == L"wallpaper" && g_cfg.wallpapers.count(g_activeRule->wallpaper))
+        return g_activeRule->wallpaper;
+    auto pit = g_cfg.playlists.find(playlistId);
+    if (pit != g_cfg.playlists.end())
+    {
+        const Playlist& p = pit->second;
+        if (s.playlistId != p.id) { s.playlistId = p.id; s.playlistPos = 0; s.playlistSwitchAt = 0; }
+        if (p.timeOfDay && !p.startMinutes.empty())
+        {
+            time_t t = time(nullptr);
+            tm lt = {};
+            localtime_s(&lt, &t);
+            int now = lt.tm_hour * 60 + lt.tm_min, best = -1, bestStart = -1;
+            for (size_t i = 0; i < p.items.size() && i < p.startMinutes.size(); ++i)
+                if (p.startMinutes[i] <= now && p.startMinutes[i] > bestStart) { bestStart = p.startMinutes[i]; best = static_cast<int>(i); }
+            if (best < 0)   // before the first start time today: keep last night's item
+                for (size_t i = 0; i < p.items.size() && i < p.startMinutes.size(); ++i)
+                    if (p.startMinutes[i] > bestStart) { bestStart = p.startMinutes[i]; best = static_cast<int>(i); }
+            return p.items[static_cast<size_t>(std::max(0, best))];
+        }
+        ULONGLONG now = GetTickCount64();
+        if (s.playlistSwitchAt == 0) s.playlistSwitchAt = now + static_cast<ULONGLONG>(p.intervalMin) * 60000;
+        else if (now >= s.playlistSwitchAt) { ++s.playlistPos; s.playlistSwitchAt = now + static_cast<ULONGLONG>(p.intervalMin) * 60000; }
+        return p.items[ShuffledIndex(p, s.playlistPos)];
+    }
+    s.playlistId.clear();
+    return fixedId;
+}
+
+static void WriteStatus();
+
 static void Evaluate()
 {
-    bool globalPause = g_cfg.userPaused || g_locked || g_displayOff ||
-                       (g_cfg.pauseOnBattery && IsOnBatteryOrSaver());
+    // Per-app rule for the app in focus
+    std::wstring exe = ForegroundExe();
+    g_activeRule = nullptr;
+    for (auto& r : g_cfg.rules) if (r.exe == exe) { g_activeRule = &r; break; }
+    g_activeRuleExe = g_activeRule ? exe : L"";
+
+    bool spanMode = !g_cfg.spanWallpaper.empty() || !g_cfg.spanPlaylist.empty();
+    if (spanMode && !g_span)
+    {
+        for (auto& s : g_screens) DestroyScreenWindow(*s);
+        auto span = std::make_unique<Screen>();
+        span->id = SPAN_ID;
+        span->primary = true;
+        RECT u = {};
+        for (auto& s : g_screens) UnionRect(&u, &u, &s->rc);
+        span->rc = u;
+        EnterCriticalSection(&g_lock);
+        g_span = std::move(span);
+        LeaveCriticalSection(&g_lock);
+    }
+    else if (!spanMode && g_span)
+    {
+        DestroyScreenWindow(*g_span);
+        EnterCriticalSection(&g_lock);
+        g_span.reset();
+        LeaveCriticalSection(&g_lock);
+    }
+
+    bool globalPause = g_cfg.userPaused || g_locked || g_displayOff || (g_cfg.pauseOnBattery && IsOnBatteryOrSaver()) ||
+                       (g_activeRule && g_activeRule->action == L"pause");
+    bool ruleUnload = g_activeRule && g_activeRule->action == L"unload";
     HMONITOR fsMon = FullscreenMonitor();
     g_gameRunning = fsMon != nullptr;
     std::vector<HMONITOR> covered;
     if (g_cfg.pauseWhenMaximized) covered = CoveredMonitors();
 
-    bool anyPlaying = false, anyVisible = false, anyEngine = false;
-    for (auto& sp : g_screens)
+    bool anyVisible = false, anyAnimating = false, anyLoaded = false, anyPlaylist = false, anyResting = false;
+    for (Screen* sp : ActiveScreens())
     {
         Screen& s = *sp;
-        std::wstring video = VideoForScreen(s.id);
-        PlayState want = PlayState::Playing;
-        if (video.empty() || s.failed || !FileExists(video))                       want = PlayState::Unloaded;
-        else if (fsMon && (g_cfg.gameMode == GameMode::FreeAll || fsMon == s.mon)) want = PlayState::Unloaded;
-        else if (globalPause)                                                     want = PlayState::Paused;
-        else if (std::find(covered.begin(), covered.end(), s.mon) != covered.end()) want = PlayState::Paused;
+        bool isSpan = &s == g_span.get();
+        if (!isSpan && g_span) continue;   // spanning replaces per-screen wallpapers
+        std::wstring wid = isSpan ? ResolveWallpaper(s, g_cfg.spanPlaylist, g_cfg.spanWallpaper)
+                                  : ResolveWallpaper(s, g_cfg.screenPlaylist[s.id], g_cfg.screenWallpaper[s.id]);
+        anyPlaylist |= !s.playlistId.empty();
+        auto wit = g_cfg.wallpapers.find(wid);
+        const Wallpaper* w = wit == g_cfg.wallpapers.end() ? nullptr : &wit->second;
+        if (w && s.failed && s.failedPath != w->path) s.failed = false;
 
-        if (want != PlayState::Unloaded && !s.engine)
-            if (!AttachScreenWindow(s) || !CreateEngine(s, video)) want = PlayState::Unloaded;
+        bool thisCovered = isSpan ? !covered.empty() : std::find(covered.begin(), covered.end(), s.mon) != covered.end();
+        bool gameHere = fsMon && (g_cfg.freeAllScreens || isSpan || fsMon == s.mon);
+
+        PlayState want = PlayState::Playing;
+        if (!w || s.failed || !FileExists(w->path)) want = PlayState::Unloaded;
+        else if (gameHere || ruleUnload)             want = PlayState::Unloaded;   // free everything for the game
+        else if (globalPause || thisCovered)         want = PlayState::Paused;
+
+        // Deep rest: a screen that has been hidden for 2 minutes gives its memory back too.
+        // It reloads (and resumes where it was) the moment the desktop is visible again.
+        ULONGLONG nowTick = GetTickCount64();
+        if (want == PlayState::Paused && (thisCovered || g_locked || g_displayOff) && w && w->kind != Kind::Image)
+        {
+            if (s.pausedSince == 0) s.pausedSince = nowTick;
+            else if (nowTick - s.pausedSince > 120000) { want = PlayState::Unloaded; anyResting = true; }
+        }
+        else if (want == PlayState::Playing) s.pausedSince = 0;
+
+        if (want != PlayState::Unloaded)
+        {
+            bool reload = s.wallId != w->id || s.wall.path != w->path || s.kind == Kind::None;
+            if (reload)
+            {
+                UnloadContent(s);
+                if (!LoadContent(s, *w)) want = PlayState::Unloaded;
+            }
+            else if (s.wall.speed != w->speed || s.wall.volume != w->volume || s.wall.brightness != w->brightness ||
+                     s.wall.saturation != w->saturation || s.wall.fill != w->fill)
+            {
+                ApplyLiveSettings(s, *w);
+            }
+        }
 
         if (want == PlayState::Unloaded)
         {
-            DestroyEngine(s);
+            if (s.kind != Kind::None) UnloadContent(s);
             if (s.wnd && IsWindowVisible(s.wnd)) { ShowWindow(s.wnd, SW_HIDE); RepaintDesktop(); }
+            continue;
         }
-        else
+
+        if (!IsWindowVisible(s.wnd)) { ShowWindow(s.wnd, SW_SHOWNOACTIVATE); InterlockedExchange(&s.needRedraw, 1); }
+        if (s.engine)
         {
-            if (!IsWindowVisible(s.wnd)) ShowWindow(s.wnd, SW_SHOWNOACTIVATE);
+            s.engine->SetMuted(!(g_cfg.sound && (s.primary || isSpan)));
             if (want == PlayState::Playing) s.engine->Play(); else s.engine->Pause();
-            EnterCriticalSection(&g_lock);
-            s.state = want;
-            LeaveCriticalSection(&g_lock);
-            anyEngine = true;
-            anyVisible = true;
-            anyPlaying |= (want == PlayState::Playing);
         }
+        EnterCriticalSection(&g_lock);
+        s.state = want;
+        LeaveCriticalSection(&g_lock);
+        anyLoaded = anyVisible = true;
+        anyAnimating |= want == PlayState::Playing && (s.kind == Kind::Video || s.kind == Kind::Gif);
     }
 
-    if (g_renderWake) { if (anyPlaying) SetEvent(g_renderWake); else ResetEvent(g_renderWake); }
-    if (!anyEngine && g_d3d)
+    if (anyLoaded) { StartRenderThread(); WakeRenderer(); }
+    if (!anyLoaded && g_d3d)
     {
+        EnterCriticalSection(&g_lock);
         ReleaseD3D();   // give the GPU memory back to the game too
+        LeaveCriticalSection(&g_lock);
         SetProcessWorkingSetSize(GetCurrentProcess(), static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1));
     }
 
-    // Slow re-check only while some wallpaper is on screen (to notice maximize/restore).
-    // During a game nothing runs: only a focus change wakes Stillframe.
-    if (anyVisible && !g_cfg.userPaused && !g_locked && !g_displayOff)
-        SetTimer(g_hwnd, TIMER_RECHECK, RECHECK_MS, nullptr);
-    else
-        KillTimer(g_hwnd, TIMER_RECHECK);
-    RefreshUi();
+    // Timers run only while they matter. During a game nothing runs: only a focus change wakes us.
+    if ((anyVisible || anyResting) && !g_cfg.userPaused && !g_locked && !g_displayOff) SetTimer(g_hwnd, TIMER_RECHECK, RECHECK_MS, nullptr);
+    else KillTimer(g_hwnd, TIMER_RECHECK);
+    if (anyPlaylist) SetTimer(g_hwnd, TIMER_PLAYLIST, 30000, nullptr); else KillTimer(g_hwnd, TIMER_PLAYLIST);
+    if (anyAnimating) SetTimer(g_hwnd, TIMER_STATS, 5000, nullptr); else KillTimer(g_hwnd, TIMER_STATS);
+    WriteStatus();
 }
 
 static void CALLBACK WinEventProc(HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD)
 {
-    MSG m;   // coalesce bursts (Alt+Tab) into one evaluation
-    if (!PeekMessageW(&m, g_hwnd, WM_SF_EVAL, WM_SF_EVAL, PM_NOREMOVE))
-        PostMessageW(g_hwnd, WM_SF_EVAL, 0, 0);
+    MSG m;
+    if (!PeekMessageW(&m, g_hwnd, WM_SF_EVAL, WM_SF_EVAL, PM_NOREMOVE)) PostMessageW(g_hwnd, WM_SF_EVAL, 0, 0);
 }
 
-// ---------------------------------------------------------------------------
-// Settings window (custom-drawn, dark)
-// ---------------------------------------------------------------------------
-enum HitId
+// ===========================================================================
+// Cost meter: measure what playing each wallpaper actually costs
+// ===========================================================================
+static PDH_HQUERY   g_pdhQuery = nullptr;
+static PDH_HCOUNTER g_pdhGpu = nullptr;
+static ULONGLONG    g_lastCpu100ns = 0, g_lastWall = 0;
+static double       g_nowCpu = 0, g_nowGpu = 0;
+static std::map<std::wstring, std::pair<double, double>> g_cost;   // id -> (cpu%, gpu%) smoothed
+
+static void SampleCost()
 {
-    HIT_NONE = 0,
-    HIT_SCREEN = 100,          // + index
-    HIT_CHOOSE = 200, HIT_CLEAR, HIT_ALL,
-    HIT_FIT_FILL, HIT_FIT_FIT,
-    HIT_FPS = 300,             // + fps
-    HIT_SOUND = 400, HIT_PAUSE, HIT_GAME_ALL, HIT_GAME_SCREEN, HIT_MAXIMIZED, HIT_BATTERY, HIT_AUTOSTART,
-    HIT_FOLDER = 500, HIT_QUIT,
-};
-
-struct Hit { RECT rc; int id; };
-static std::vector<Hit> g_hits;
-static int  g_hover = HIT_NONE;
-static int  g_selected = 0;       // index into g_screens
-static bool g_tracking = false;
-
-static float g_scale = 1.f;
-static float S(float v) { return v * g_scale; }
-
-static Gdiplus::Color Rgb(int r, int g, int b, int a = 255) { return Gdiplus::Color(static_cast<BYTE>(a), static_cast<BYTE>(r), static_cast<BYTE>(g), static_cast<BYTE>(b)); }
-
-static const Gdiplus::Color C_BG      = Rgb(16, 17, 24);
-static const Gdiplus::Color C_CARD    = Rgb(25, 27, 38);
-static const Gdiplus::Color C_LINE    = Rgb(43, 46, 64);
-static const Gdiplus::Color C_TEXT    = Rgb(238, 240, 248);
-static const Gdiplus::Color C_MUTED   = Rgb(150, 156, 182);
-static const Gdiplus::Color C_ACCENT  = Rgb(124, 108, 255);
-static const Gdiplus::Color C_ACCENT2 = Rgb(160, 148, 255);
-static const Gdiplus::Color C_GREEN   = Rgb(64, 214, 148);
-static const Gdiplus::Color C_AMBER   = Rgb(245, 186, 72);
-static const Gdiplus::Color C_GREY    = Rgb(98, 104, 128);
-
-static void AddHit(float x, float y, float w, float h, int id)
-{
-    g_hits.push_back({ { static_cast<LONG>(x), static_cast<LONG>(y), static_cast<LONG>(x + w), static_cast<LONG>(y + h) }, id });
-}
-
-static void RoundRect(Gdiplus::GraphicsPath& p, float x, float y, float w, float h, float r)
-{
-    float d = r * 2;
-    p.AddArc(x, y, d, d, 180, 90);
-    p.AddArc(x + w - d, y, d, d, 270, 90);
-    p.AddArc(x + w - d, y + h - d, d, d, 0, 90);
-    p.AddArc(x, y + h - d, d, d, 90, 90);
-    p.CloseFigure();
-}
-
-static void FillRound(Gdiplus::Graphics& g, float x, float y, float w, float h, float r, Gdiplus::Color fill, Gdiplus::Color border = Rgb(0, 0, 0, 0))
-{
-    Gdiplus::GraphicsPath p;
-    RoundRect(p, x, y, w, h, r);
-    Gdiplus::SolidBrush b(fill);
-    g.FillPath(&b, &p);
-    if (border.GetA())
+    FILETIME c, e, k, u;
+    GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u);
+    ULONGLONG cpu = ((static_cast<ULONGLONG>(k.dwHighDateTime) << 32) | k.dwLowDateTime) + ((static_cast<ULONGLONG>(u.dwHighDateTime) << 32) | u.dwLowDateTime);
+    ULONGLONG wall = GetTickCount64();
+    if (g_lastWall && wall > g_lastWall)
     {
-        Gdiplus::Pen pen(border, S(1));
-        g.DrawPath(&pen, &p);
+        SYSTEM_INFO si; GetSystemInfo(&si);
+        g_nowCpu = (cpu - g_lastCpu100ns) / 10000.0 / (wall - g_lastWall) * 100.0 / std::max<DWORD>(1, si.dwNumberOfProcessors);
     }
-}
+    g_lastCpu100ns = cpu; g_lastWall = wall;
 
-struct Fonts
-{
-    Gdiplus::FontFamily family{ L"Segoe UI" };
-    std::unique_ptr<Gdiplus::Font> title, body, bold, caption, section;
-    Fonts()
+    if (!g_pdhQuery)
     {
-        title   = std::make_unique<Gdiplus::Font>(&family, S(22), Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
-        body    = std::make_unique<Gdiplus::Font>(&family, S(13), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
-        bold    = std::make_unique<Gdiplus::Font>(&family, S(13), Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
-        caption   = std::make_unique<Gdiplus::Font>(&family, S(11.5f), Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
-        section = std::make_unique<Gdiplus::Font>(&family, S(10.5f), Gdiplus::FontStyleBold, Gdiplus::UnitPixel);
-    }
-};
-
-static void Text(Gdiplus::Graphics& g, const std::wstring& s, Gdiplus::Font* f, Gdiplus::Color c,
-    float x, float y, float w, float h, Gdiplus::StringAlignment align = Gdiplus::StringAlignmentNear)
-{
-    Gdiplus::StringFormat sf;
-    sf.SetAlignment(align);
-    sf.SetLineAlignment(Gdiplus::StringAlignmentCenter);
-    sf.SetTrimming(Gdiplus::StringTrimmingEllipsisCharacter);
-    sf.SetFormatFlags(Gdiplus::StringFormatFlagsNoWrap);
-    Gdiplus::SolidBrush b(c);
-    g.DrawString(s.c_str(), -1, f, Gdiplus::RectF(x, y, w, h), &sf, &b);
-}
-
-static void Button(Gdiplus::Graphics& g, Fonts& f, const std::wstring& label, float x, float y, float w, float h, int id, bool selected = false, bool danger = false)
-{
-    bool hov = g_hover == id;
-    Gdiplus::Color fill = selected ? C_ACCENT : (hov ? Rgb(44, 47, 68) : Rgb(33, 36, 52));
-    Gdiplus::Color border = selected ? C_ACCENT2 : (danger ? Rgb(140, 60, 74) : (hov ? Rgb(90, 96, 130) : C_LINE));
-    if (danger && hov) fill = Rgb(92, 38, 50);
-    FillRound(g, x, y, w, h, S(7), fill, border);
-    Text(g, label, selected ? f.bold.get() : f.body.get(), C_TEXT, x, y, w, h, Gdiplus::StringAlignmentCenter);
-    AddHit(x, y, w, h, id);
-}
-
-static void Toggle(Gdiplus::Graphics& g, Fonts& f, const std::wstring& label, const std::wstring& hint, float x, float y, float w, int id, bool on)
-{
-    float h = S(hint.empty() ? 36.f : 46.f);
-    if (g_hover == id) FillRound(g, x - S(8), y, w + S(16), h, S(8), Rgb(31, 34, 49));
-    Text(g, label, f.body.get(), C_TEXT, x, y + S(hint.empty() ? 0.f : 4.f), w - S(60), S(hint.empty() ? 36.f : 22.f));
-    if (!hint.empty()) Text(g, hint, f.caption.get(), C_MUTED, x, y + S(22), w - S(60), S(18));
-    float tw = S(42), th = S(22), tx = x + w - tw, ty = y + (h - th) / 2;
-    FillRound(g, tx, ty, tw, th, th / 2, on ? C_ACCENT : Rgb(50, 54, 74));
-    Gdiplus::SolidBrush knob(C_TEXT);
-    float k = th - S(6);
-    g.FillEllipse(&knob, on ? tx + tw - k - S(3) : tx + S(3), ty + S(3), k, k);
-    AddHit(x - S(8), y, w + S(16), h, id);
-}
-
-static float SectionHeader(Gdiplus::Graphics& g, Fonts& f, const wchar_t* title, float x, float y, float w)
-{
-    Text(g, title, f.section.get(), C_ACCENT2, x, y, w, S(18));
-    return y + S(22);
-}
-
-static std::wstring StatusLine(Gdiplus::Color* dot)
-{
-    int playing = 0, withVideo = 0;
-    for (auto& s : g_screens)
-    {
-        if (!VideoForScreen(s->id).empty()) ++withVideo;
-        if (s->state == PlayState::Playing) ++playing;
-    }
-    *dot = C_GREY;
-    if (withVideo == 0) return L"No video chosen yet";
-    if (g_cfg.userPaused) { *dot = C_AMBER; return L"Paused"; }
-    if (g_gameRunning && playing == 0) { *dot = C_GREY; return L"Sleeping while you play"; }
-    if (playing == 0) { *dot = C_AMBER; return L"Paused for now"; }
-    *dot = C_GREEN;
-    wchar_t buf[64] = {};
-    if (g_screens.size() == 1) wcscpy_s(buf, L"Playing");
-    else _snwprintf_s(buf, _countof(buf), _TRUNCATE, L"Playing on %d of %d screens", playing, static_cast<int>(g_screens.size()));
-    return buf;
-}
-
-static void PaintUi(HDC hdc, int width, int height)
-{
-    g_hits.clear();
-    Gdiplus::Graphics g(hdc);
-    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-    g.SetTextRenderingHint(Gdiplus::TextRenderingHintClearTypeGridFit);
-    Gdiplus::SolidBrush bg(C_BG);
-    g.FillRectangle(&bg, 0, 0, width, height);
-    Fonts f;
-
-    const float pad = S(22), W = width - pad * 2;
-    float y = S(18);
-
-    // Header
-    Text(g, APP_NAME, f.title.get(), C_TEXT, pad, y, W * 0.5f, S(30));
-    Gdiplus::Color dot;
-    std::wstring status = StatusLine(&dot);
-    Gdiplus::SolidBrush dotBrush(dot);
-    Gdiplus::RectF measured;
-    g.MeasureString(status.c_str(), -1, f.body.get(), Gdiplus::PointF(0, 0), &measured);
-    float sx = pad + W - measured.Width;
-    g.FillEllipse(&dotBrush, sx - S(14), y + S(11), S(8), S(8));
-    Text(g, status, f.body.get(), C_MUTED, pad, y, W, S(30), Gdiplus::StringAlignmentFar);
-    y += S(30);
-    Text(g, L"Your desktop, alive. Still the moment you play.", f.caption.get(), C_MUTED, pad, y, W, S(18));
-    y += S(30);
-
-    // Screens card: a little map of the monitors
-    float cardY = y, mapH = S(130);
-    float cardH = S(14) + mapH + S(12) + S(24) + S(34) + S(12) + S(36) + S(16);
-    FillRound(g, pad, cardY, W, cardH, S(12), C_CARD, C_LINE);
-    float cx = pad + S(16), cw = W - S(32);
-    y = SectionHeader(g, f, L"SCREENS", cx, cardY + S(12), cw);
-
-    if (!g_screens.empty())
-    {
-        if (g_selected >= static_cast<int>(g_screens.size())) g_selected = 0;
-        RECT bounds = g_screens[0]->rc;
-        for (auto& s : g_screens) UnionRect(&bounds, &bounds, &s->rc);
-        float bw = static_cast<float>(bounds.right - bounds.left), bh = static_cast<float>(bounds.bottom - bounds.top);
-        float k = std::min(cw / bw, (mapH - S(10)) / bh);
-        float ox = cx + (cw - bw * k) / 2, oy = y + (mapH - bh * k) / 2;
-        for (size_t i = 0; i < g_screens.size(); ++i)
+        if (PdhOpenQueryW(nullptr, 0, &g_pdhQuery) == ERROR_SUCCESS)
         {
-            Screen& s = *g_screens[i];
-            float rx = ox + (s.rc.left - bounds.left) * k + S(3), ry = oy + (s.rc.top - bounds.top) * k + S(3);
-            float rw = (s.rc.right - s.rc.left) * k - S(6), rh = (s.rc.bottom - s.rc.top) * k - S(6);
-            bool sel = static_cast<int>(i) == g_selected, hov = g_hover == HIT_SCREEN + static_cast<int>(i);
-            FillRound(g, rx, ry, rw, rh, S(8), sel ? Rgb(38, 36, 72) : (hov ? Rgb(36, 39, 56) : Rgb(30, 32, 46)),
-                sel ? C_ACCENT : (hov ? Rgb(90, 96, 130) : C_LINE));
-            if (sel) { Gdiplus::Pen p(C_ACCENT, S(2)); Gdiplus::GraphicsPath gp; RoundRect(gp, rx, ry, rw, rh, S(8)); g.DrawPath(&p, &gp); }
-            Text(g, std::to_wstring(s.number), f.title.get(), sel ? C_TEXT : C_MUTED, rx, ry + rh * 0.12f, rw, rh * 0.45f, Gdiplus::StringAlignmentCenter);
-            std::wstring v = VideoForScreen(s.id);
-            Text(g, v.empty() ? L"No video" : FileNameOf(v), f.caption.get(), C_MUTED, rx + S(6), ry + rh * 0.55f, rw - S(12), S(18), Gdiplus::StringAlignmentCenter);
-            Gdiplus::Color sc = s.state == PlayState::Playing ? C_GREEN : s.state == PlayState::Paused ? C_AMBER : C_GREY;
-            Gdiplus::SolidBrush sb(sc);
-            g.FillEllipse(&sb, rx + S(8), ry + S(8), S(7), S(7));
-            AddHit(rx, ry, rw, rh, HIT_SCREEN + static_cast<int>(i));
+            wchar_t path[128];
+            _snwprintf_s(path, _countof(path), _TRUNCATE, L"\\GPU Engine(pid_%lu_*)\\Utilization Percentage", GetCurrentProcessId());
+            if (PdhAddEnglishCounterW(g_pdhQuery, path, 0, &g_pdhGpu) != ERROR_SUCCESS) g_pdhGpu = nullptr;
+            PdhCollectQueryData(g_pdhQuery);
         }
-        y += mapH + S(12);
-
-        Screen& sel = *g_screens[g_selected];
-        wchar_t info[160];
-        _snwprintf_s(info, _countof(info), _TRUNCATE, L"Screen %d  \x00B7  %ld \x00D7 %ld%s", sel.number,
-            sel.rc.right - sel.rc.left, sel.rc.bottom - sel.rc.top, sel.primary ? L"  \x00B7  Main screen" : L"");
-        Text(g, info, f.bold.get(), C_TEXT, cx, y, cw, S(24));
-        y += S(24);
-        std::wstring v = VideoForScreen(sel.id);
-        std::wstring vl = v.empty() ? L"No video. Choose one to bring this screen to life."
-                                    : (sel.failed ? L"Can't play: " + FileNameOf(v) : FileNameOf(v));
-        Text(g, vl, f.body.get(), sel.failed ? C_AMBER : C_MUTED, cx, y, cw, S(34));
-        y += S(34) + S(12);
-        float bx = cx;
-        Button(g, f, L"Choose video\x2026", bx, y, S(132), S(36), HIT_CHOOSE, true); bx += S(140);
-        if (!v.empty()) { Button(g, f, L"Remove", bx, y, S(92), S(36), HIT_CLEAR); bx += S(100); }
-        if (!v.empty() && g_screens.size() > 1) Button(g, f, L"Use on all screens", bx, y, S(160), S(36), HIT_ALL);
     }
-    y = cardY + cardH + S(14);
-
-    // Two columns: Playback | Gaming & power
-    const float gap = S(14), colW = (W - gap) / 2;
-    const float rowH = S(14) + S(22) + S(56) + S(46) * 2 + S(36) + S(10);
-
-    float px = pad;
-    FillRound(g, px, y, colW, rowH, S(12), C_CARD, C_LINE);
-    cx = px + S(16); cw = colW - S(32);
-    float ry = SectionHeader(g, f, L"PLAYBACK", cx, y + S(12), cw);
-    Text(g, L"Fit", f.body.get(), C_TEXT, cx, ry, S(60), S(32));
-    Button(g, f, L"Fill", cx + cw - S(176), ry, S(84), S(32), HIT_FIT_FILL, g_cfg.fit == FitMode::Fill);
-    Button(g, f, L"Whole", cx + cw - S(84), ry, S(84), S(32), HIT_FIT_FIT, g_cfg.fit == FitMode::Fit);
-    ry += S(42);
-    Text(g, L"Max FPS", f.body.get(), C_TEXT, cx, ry, S(80), S(32));
-    const int fpsOpts[] = { 15, 24, 30, 60 };
-    for (int i = 0; i < 4; ++i)
-        Button(g, f, std::to_wstring(fpsOpts[i]), cx + cw - S(176) + i * S(44), ry, S(40), S(32), HIT_FPS + fpsOpts[i], g_cfg.maxFps == fpsOpts[i]);
-    ry += S(44);
-    Toggle(g, f, L"Sound", L"Main screen only", cx, ry, cw, HIT_SOUND, g_cfg.sound); ry += S(48);
-    Toggle(g, f, L"Pause all screens", L"", cx, ry, cw, HIT_PAUSE, g_cfg.userPaused);
-
-    float gx = pad + colW + gap;
-    FillRound(g, gx, y, colW, rowH, S(12), C_CARD, C_LINE);
-    cx = gx + S(16); cw = colW - S(32);
-    ry = SectionHeader(g, f, L"GAMING & POWER", cx, y + S(12), cw);
-    Text(g, L"When a game goes fullscreen", f.body.get(), C_TEXT, cx, ry, cw, S(22));
-    ry += S(24);
-    Button(g, f, L"Free every screen", cx, ry, (cw - S(8)) / 2, S(30), HIT_GAME_ALL, g_cfg.gameMode == GameMode::FreeAll);
-    Button(g, f, L"Only that one", cx + (cw + S(8)) / 2, ry, (cw - S(8)) / 2, S(30), HIT_GAME_SCREEN, g_cfg.gameMode == GameMode::JustThatScreen);
-    ry += S(34);
-    Toggle(g, f, L"Pause behind maximized windows", L"Only the covered screen", cx, ry, cw, HIT_MAXIMIZED, g_cfg.pauseWhenMaximized); ry += S(46);
-    Toggle(g, f, L"Pause on battery", L"Or when battery saver is on", cx, ry, cw, HIT_BATTERY, g_cfg.pauseOnBattery); ry += S(46);
-    Toggle(g, f, L"Start with Windows", L"", cx, ry, cw, HIT_AUTOSTART, IsAutoStartEnabled());
-    y += rowH + S(16);
-
-    // Footer
-    Button(g, f, L"Open settings folder", pad, y, S(170), S(34), HIT_FOLDER);
-    Button(g, f, L"Quit Stillframe", pad + W - S(140), y, S(140), S(34), HIT_QUIT, false, true);
-    y += S(40);
-    Text(g, L"Closing this window keeps Stillframe running in the tray.", f.caption.get(), C_MUTED, pad, y, W, S(18), Gdiplus::StringAlignmentCenter);
-}
-
-static int UiHitTest(int x, int y)
-{
-    POINT pt = { x, y };
-    for (auto it = g_hits.rbegin(); it != g_hits.rend(); ++it)
-        if (PtInRect(&it->rc, pt)) return it->id;
-    return HIT_NONE;
-}
-
-static void RefreshUi()
-{
-    if (g_ui && IsWindowVisible(g_ui)) InvalidateRect(g_ui, nullptr, FALSE);
-}
-
-static bool PickVideoFile(HWND owner, std::wstring& out)
-{
-    IFileOpenDialog* dlg = nullptr;
-    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg)))) return false;
-    COMDLG_FILTERSPEC types[] = {
-        { L"Videos", L"*.mp4;*.m4v;*.mov;*.wmv;*.mkv;*.webm;*.avi" },
-        { L"All files", L"*.*" },
-    };
-    dlg->SetFileTypes(ARRAYSIZE(types), types);
-    dlg->SetTitle(L"Choose a video for this screen");
-    bool ok = false;
-    if (SUCCEEDED(dlg->Show(owner)))
+    else if (g_pdhGpu && PdhCollectQueryData(g_pdhQuery) == ERROR_SUCCESS)
     {
-        IShellItem* item = nullptr;
-        if (SUCCEEDED(dlg->GetResult(&item)))
+        DWORD size = 0, count = 0;
+        PdhGetFormattedCounterArrayW(g_pdhGpu, PDH_FMT_DOUBLE, &size, &count, nullptr);
+        if (size)
         {
-            PWSTR path = nullptr;
-            if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)))
+            std::vector<BYTE> buf(size);
+            auto* items = reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(buf.data());
+            if (PdhGetFormattedCounterArrayW(g_pdhGpu, PDH_FMT_DOUBLE, &size, &count, items) == ERROR_SUCCESS)
             {
-                out = path;
-                CoTaskMemFree(path);
-                ok = true;
+                double sum = 0;
+                for (DWORD i = 0; i < count; ++i) if (items[i].FmtValue.CStatus == ERROR_SUCCESS) sum += items[i].FmtValue.doubleValue;
+                g_nowGpu = std::min(100.0, sum);
             }
-            item->Release();
         }
     }
-    dlg->Release();
-    return ok;
-}
 
-// Changing a screen's video: drop its old engine so the next evaluation loads the new file.
-static void ApplyVideo(Screen& s, const std::wstring& video)
-{
-    SetVideoForScreen(s.id, video);
-    DestroyEngine(s);
-    s.resumeAt = 0.0;
-    s.failed = false;
-}
-
-static void OnUiClick(int id)
-{
-    Screen* sel = (g_selected < static_cast<int>(g_screens.size())) ? g_screens[g_selected].get() : nullptr;
-    bool reevaluate = true;
-    if (id >= HIT_SCREEN && id < HIT_SCREEN + 100)
+    // Attribute the cost to what's playing (shared evenly when several screens animate).
+    std::vector<std::wstring> playing;
+    for (Screen* s : ActiveScreens()) if (s->state == PlayState::Playing && (s->kind == Kind::Video || s->kind == Kind::Gif)) playing.push_back(s->wallId);
+    if (!playing.empty())
     {
-        g_selected = id - HIT_SCREEN;
-        reevaluate = false;
-    }
-    else if (id >= HIT_FPS && id < HIT_FPS + 100)
-    {
-        EnterCriticalSection(&g_lock);
-        g_cfg.maxFps = id - HIT_FPS;
-        LeaveCriticalSection(&g_lock);
-    }
-    else switch (id)
-    {
-    case HIT_CHOOSE:
-    {
-        std::wstring path;
-        if (sel && PickVideoFile(g_ui, path))
+        for (auto& id : playing)
         {
-            ApplyVideo(*sel, path);
-            g_cfg.userPaused = false;
+            double c1 = g_nowCpu / playing.size(), g1 = g_nowGpu / playing.size();
+            auto it = g_cost.find(id);
+            if (it == g_cost.end()) g_cost[id] = { c1, g1 };
+            else { it->second.first = it->second.first * 0.7 + c1 * 0.3; it->second.second = it->second.second * 0.7 + g1 * 0.3; }
         }
-        break;
-    }
-    case HIT_CLEAR:   if (sel) ApplyVideo(*sel, L""); break;
-    case HIT_ALL:
-        if (sel)
+        wchar_t statsPath[MAX_PATH];
+        _snwprintf_s(statsPath, MAX_PATH, _TRUNCATE, L"%s\\stats.ini", g_dataDir);
+        FILE* f = nullptr;
+        if (_wfopen_s(&f, statsPath, L"w, ccs=UTF-8") == 0 && f)
         {
-            std::wstring v = VideoForScreen(sel->id);
-            for (auto& s : g_screens) if (s.get() != sel && VideoForScreen(s->id) != v) ApplyVideo(*s, v);
+            fwprintf(f, L"# Measured cost while each wallpaper played: CPU %% of the whole PC, GPU %%\n[cost]\n");
+            for (auto& [id, v] : g_cost) fwprintf(f, L"%s = %.2f,%.2f\n", id.c_str(), v.first, v.second);
+            fclose(f);
         }
-        break;
-    case HIT_FIT_FILL: g_cfg.fit = FitMode::Fill; break;
-    case HIT_FIT_FIT:  g_cfg.fit = FitMode::Fit;  break;
-    case HIT_SOUND:
-        g_cfg.sound = !g_cfg.sound;
-        for (auto& s : g_screens) if (s->engine) s->engine->SetMuted(!(g_cfg.sound && s->primary));
-        break;
-    case HIT_PAUSE:       g_cfg.userPaused = !g_cfg.userPaused; break;
-    case HIT_GAME_ALL:    g_cfg.gameMode = GameMode::FreeAll; break;
-    case HIT_GAME_SCREEN: g_cfg.gameMode = GameMode::JustThatScreen; break;
-    case HIT_MAXIMIZED:   g_cfg.pauseWhenMaximized = !g_cfg.pauseWhenMaximized; break;
-    case HIT_BATTERY:     g_cfg.pauseOnBattery = !g_cfg.pauseOnBattery; break;
-    case HIT_AUTOSTART:   SetAutoStart(!IsAutoStartEnabled()); break;
-    case HIT_FOLDER:      ShellExecuteW(nullptr, L"open", g_dataDir, nullptr, nullptr, SW_SHOWNORMAL); reevaluate = false; break;
-    case HIT_QUIT:        DestroyWindow(g_hwnd); return;
-    default: return;
     }
-    SaveConfig();
-    if (reevaluate) Evaluate(); else RefreshUi();
+    WriteStatus();
 }
 
-static void LayoutUi()
+static const wchar_t* StateName(PlayState s) { return s == PlayState::Playing ? L"playing" : s == PlayState::Paused ? L"paused" : L"off"; }
+
+static void WriteStatus()
 {
-    UINT dpi = GetDpiForWindow(g_ui);
-    g_scale = dpi / 96.f;
-    RECT rc = { 0, 0, static_cast<LONG>(S(780)), static_cast<LONG>(S(690)) };
-    AdjustWindowRectExForDpi(&rc, GetWindowLongW(g_ui, GWL_STYLE), FALSE, 0, dpi);
-    SetWindowPos(g_ui, nullptr, 0, 0, rc.right - rc.left, rc.bottom - rc.top, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    wchar_t path[MAX_PATH];
+    _snwprintf_s(path, MAX_PATH, _TRUNCATE, L"%s\\status.ini", g_dataDir);
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, path, L"w, ccs=UTF-8") != 0 || !f) return;
+    fwprintf(f, L"[player]\nrunning = true\ngame = %s\nrule = %s\ncpu = %.2f\ngpu = %.2f\nspan = %s\n",
+        g_gameRunning ? L"true" : L"false", g_activeRuleExe.c_str(), g_nowCpu, g_nowGpu, g_span ? L"true" : L"false");
+    for (Screen* s : ActiveScreens())
+        fwprintf(f, L"\n[screen %s]\nnumber = %d\nprimary = %s\nrect = %ld,%ld,%ld,%ld\nwallpaper = %s\nstate = %s\nfailed = %s\n",
+            s->id.c_str(), s->number, s->primary ? L"true" : L"false", s->rc.left, s->rc.top, s->rc.right, s->rc.bottom,
+            s->wallId.c_str(), StateName(s->state), s->failed ? L"true" : L"false");
+    fclose(f);
 }
 
-static void ShowUi()
+// ===========================================================================
+// App window launch, tray menu, window procedures
+// ===========================================================================
+static void OpenAppWindow()
 {
-    if (!g_ui) return;
-    if (!IsWindowVisible(g_ui))
-    {
-        LayoutUi();
-        // Center on the screen with the mouse.
-        POINT pt; GetCursorPos(&pt);
-        MONITORINFO mi = { sizeof(mi) };
-        GetMonitorInfoW(MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY), &mi);
-        RECT wr; GetWindowRect(g_ui, &wr);
-        int w = wr.right - wr.left, h = wr.bottom - wr.top;
-        SetWindowPos(g_ui, nullptr, mi.rcWork.left + (mi.rcWork.right - mi.rcWork.left - w) / 2,
-            std::max<LONG>(mi.rcWork.top, mi.rcWork.top + (mi.rcWork.bottom - mi.rcWork.top - h) / 2), 0, 0, SWP_NOSIZE | SWP_NOZORDER);
-    }
-    ShowWindow(g_ui, SW_SHOW);
-    if (IsIconic(g_ui)) ShowWindow(g_ui, SW_RESTORE);
-    SetForegroundWindow(g_ui);
-    RefreshUi();
+    wchar_t dir[MAX_PATH] = {};
+    wcscpy_s(dir, g_exePath);
+    wchar_t* slash = wcsrchr(dir, L'\\');
+    if (slash) *slash = 0;
+    wchar_t app[MAX_PATH];
+    _snwprintf_s(app, MAX_PATH, _TRUNCATE, L"%s\\app\\StillframeApp.exe", dir);
+    if (!FileExists(app)) _snwprintf_s(app, MAX_PATH, _TRUNCATE, L"%s\\StillframeApp.exe", dir);
+    // We were just clicked (tray) or started by the user, so let the window come to the front.
+    AllowSetForegroundWindow(ASFW_ANY);
+    if (FileExists(app)) ShellExecuteW(nullptr, L"open", app, nullptr, nullptr, SW_SHOWNORMAL);
+    else ShellExecuteW(nullptr, L"open", g_dataDir, nullptr, nullptr, SW_SHOWNORMAL);
 }
 
-static LRESULT CALLBACK UiWndProc(HWND h, UINT msg, WPARAM w, LPARAM l)
+static void SetPausedInIni(bool paused)
 {
-    switch (msg)
+    // The window owns the file, but pausing from the tray must stick across restarts.
+    IniData data = ReadIni(g_iniPath);
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, g_iniPath, L"w, ccs=UTF-8") != 0 || !f) return;
+    bool wroteSettings = false;
+    for (auto& [sec, kv] : data)
     {
-    case WM_PAINT:
-    {
-        PAINTSTRUCT ps;
-        HDC dc = BeginPaint(h, &ps);
-        RECT rc; GetClientRect(h, &rc);
-        HDC mem = CreateCompatibleDC(dc);
-        HBITMAP bmp = CreateCompatibleBitmap(dc, rc.right, rc.bottom);
-        HGDIOBJ old = SelectObject(mem, bmp);
-        PaintUi(mem, rc.right, rc.bottom);
-        BitBlt(dc, 0, 0, rc.right, rc.bottom, mem, 0, 0, SRCCOPY);
-        SelectObject(mem, old);
-        DeleteObject(bmp);
-        DeleteDC(mem);
-        EndPaint(h, &ps);
-        return 0;
+        if (sec.empty() && kv.empty()) continue;
+        if (!sec.empty()) fwprintf(f, L"[%s]\n", sec.c_str());
+        if (Lower(sec) == L"settings") { kv[L"paused"] = paused ? L"true" : L"false"; wroteSettings = true; }
+        for (auto& [k, v] : kv) fwprintf(f, L"%s = %s\n", k.c_str(), v.c_str());
+        fwprintf(f, L"\n");
     }
-    case WM_ERASEBKGND:
-        return 1;
-    case WM_MOUSEMOVE:
-    {
-        if (!g_tracking)
-        {
-            TRACKMOUSEEVENT tme = { sizeof(tme), TME_LEAVE, h, 0 };
-            TrackMouseEvent(&tme);
-            g_tracking = true;
-        }
-        int hit = UiHitTest(static_cast<short>(LOWORD(l)), static_cast<short>(HIWORD(l)));
-        if (hit != g_hover) { g_hover = hit; InvalidateRect(h, nullptr, FALSE); }
-        SetCursor(LoadCursorW(nullptr, hit ? IDC_HAND : IDC_ARROW));
-        return 0;
-    }
-    case WM_MOUSELEAVE:
-        g_tracking = false;
-        if (g_hover) { g_hover = HIT_NONE; InvalidateRect(h, nullptr, FALSE); }
-        return 0;
-    case WM_SETCURSOR:
-        if (LOWORD(l) == HTCLIENT) return TRUE;   // set in WM_MOUSEMOVE
-        break;
-    case WM_LBUTTONUP:
-    {
-        int hit = UiHitTest(static_cast<short>(LOWORD(l)), static_cast<short>(HIWORD(l)));
-        if (hit) OnUiClick(hit);
-        return 0;
-    }
-    case WM_DPICHANGED:
-    {
-        RECT* r = reinterpret_cast<RECT*>(l);
-        SetWindowPos(h, nullptr, r->left, r->top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-        LayoutUi();
-        InvalidateRect(h, nullptr, FALSE);
-        return 0;
-    }
-    case WM_CLOSE:
-        ShowWindow(h, SW_HIDE);   // keep running in the tray
-        SetProcessWorkingSetSize(GetCurrentProcess(), static_cast<SIZE_T>(-1), static_cast<SIZE_T>(-1));
-        return 0;
-    }
-    return DefWindowProcW(h, msg, w, l);
+    if (!wroteSettings) fwprintf(f, L"[settings]\npaused = %s\n", paused ? L"true" : L"false");
+    fclose(f);
 }
 
-// ---------------------------------------------------------------------------
-// Tray menu & main window
-// ---------------------------------------------------------------------------
+// "Open with -> Stillframe": add the file to the library and show it on the main screen.
+static void AddToLibraryOnMainScreen(const std::wstring& path)
+{
+    IniData data = ReadIni(g_iniPath);
+    std::wstring id;
+    for (auto& [sec, kv] : data)
+        if (Lower(sec).rfind(L"wallpaper ", 0) == 0 && _wcsicmp(Get(kv, L"path").c_str(), path.c_str()) == 0) id = Trim(sec.substr(10));
+    if (id.empty())
+    {
+        id = L"w" + std::to_wstring(GetTickCount64() % 100000000);
+        std::map<std::wstring, std::wstring> kv;
+        kv[L"path"] = path;
+        kv[L"title"] = StemOf(path);
+        data.push_back({ L"wallpaper " + id, kv });
+    }
+    MONITORINFOEXW mi = {}; mi.cbSize = sizeof(mi);
+    GetMonitorInfoW(MonitorFromPoint(POINT{ 0, 0 }, MONITOR_DEFAULTTOPRIMARY), &mi);
+    std::wstring screenSec = std::wstring(L"screen ") + mi.szDevice;
+    bool found = false;
+    for (auto& [sec, kv] : data)
+    {
+        if (_wcsicmp(sec.c_str(), screenSec.c_str()) == 0) { kv[L"wallpaper"] = id; kv.erase(L"playlist"); found = true; }
+        if (Lower(sec) == L"settings") { kv.erase(L"span"); kv.erase(L"span_playlist"); kv[L"paused"] = L"false"; }
+    }
+    if (!found) data.push_back({ screenSec, { { L"wallpaper", id } } });
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, g_iniPath, L"w, ccs=UTF-8") != 0 || !f) return;
+    for (auto& [sec, kv] : data)
+    {
+        if (sec.empty() && kv.empty()) continue;
+        if (!sec.empty()) fwprintf(f, L"[%s]\n", sec.c_str());
+        for (auto& [k, v] : kv) fwprintf(f, L"%s = %s\n", k.c_str(), v.c_str());
+        fwprintf(f, L"\n");
+    }
+    fclose(f);
+}
+
 enum { IDM_OPEN = 1, IDM_PAUSE, IDM_QUIT };
 
 static void ShowTrayMenu()
@@ -1203,14 +1508,15 @@ static void ShowTrayMenu()
     SetForegroundWindow(g_hwnd);
     UINT cmd = TrackPopupMenu(m, TPM_RIGHTBUTTON | TPM_RETURNCMD, pt.x, pt.y, 0, g_hwnd, nullptr);
     DestroyMenu(m);
-    if (cmd == IDM_OPEN) ShowUi();
-    else if (cmd == IDM_PAUSE) { g_cfg.userPaused = !g_cfg.userPaused; SaveConfig(); Evaluate(); }
+    if (cmd == IDM_OPEN) OpenAppWindow();
+    else if (cmd == IDM_PAUSE) { g_cfg.userPaused = !g_cfg.userPaused; SetPausedInIni(g_cfg.userPaused); Evaluate(); }
     else if (cmd == IDM_QUIT) DestroyWindow(g_hwnd);
 }
 
 static Screen* ScreenBySerial(UINT serial)
 {
-    for (auto& s : g_screens) if (s->serial == serial && serial) return s.get();
+    if (!serial) return nullptr;
+    for (Screen* s : ActiveScreens()) if (s->serial == serial) return s;
     return nullptr;
 }
 
@@ -1224,16 +1530,14 @@ static LRESULT CALLBACK VideoWndProc(HWND h, UINT msg, WPARAM w, LPARAM l)
         PAINTSTRUCT ps;
         HDC dc = BeginPaint(h, &ps);
         Screen* s = reinterpret_cast<Screen*>(GetWindowLongPtrW(h, GWLP_USERDATA));
-        if (!s || !s->engine) FillRect(dc, &ps.rcPaint, static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
+        if (!s || !s->swap) FillRect(dc, &ps.rcPaint, static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH)));
+        else { InterlockedExchange(&s->needRedraw, 1); WakeRenderer(); }
         EndPaint(h, &ps);
         return 0;
     }
     case WM_SIZE:
-    {
-        Screen* s = reinterpret_cast<Screen*>(GetWindowLongPtrW(h, GWLP_USERDATA));
-        if (s) InterlockedExchange(&s->needResize, 1);
+        if (Screen* s = reinterpret_cast<Screen*>(GetWindowLongPtrW(h, GWLP_USERDATA))) { InterlockedExchange(&s->needResize, 1); WakeRenderer(); }
         return 0;
-    }
     }
     return DefWindowProcW(h, msg, w, l);
 }
@@ -1242,23 +1546,27 @@ static LRESULT CALLBACK MainWndProc(HWND h, UINT msg, WPARAM w, LPARAM l)
 {
     if (msg == g_wmTaskbarCreated && g_wmTaskbarCreated)
     {
-        // Explorer restarted: our windows went with the old desktop. Rebuild them.
         AddTrayIcon();
-        for (auto& s : g_screens) DestroyScreen(*s);
+        for (Screen* s : ActiveScreens()) DestroyScreenWindow(*s);   // the old desktop is gone
+        Evaluate();
+        return 0;
+    }
+    if (msg == g_wmReload && g_wmReload)
+    {
+        LoadConfig();
+        for (Screen* s : ActiveScreens()) s->failed = false;
         Evaluate();
         return 0;
     }
     switch (msg)
     {
     case WM_TRAYICON:
-        if (LOWORD(l) == WM_LBUTTONUP) ShowUi();
+        if (LOWORD(l) == WM_LBUTTONUP) OpenAppWindow();
         else if (LOWORD(l) == WM_RBUTTONUP || LOWORD(l) == WM_CONTEXTMENU) ShowTrayMenu();
         return 0;
-    case WM_SF_SHOW:
-        ShowUi();
-        return 0;
     case WM_TIMER:
-        if (w == TIMER_RECHECK) Evaluate();
+        if (w == TIMER_RECHECK || w == TIMER_PLAYLIST) Evaluate();
+        else if (w == TIMER_STATS) SampleCost();
         return 0;
     case WM_SF_EVAL:
         Evaluate();
@@ -1271,6 +1579,7 @@ static LRESULT CALLBACK MainWndProc(HWND h, UINT msg, WPARAM w, LPARAM l)
             {
                 EnterCriticalSection(&g_lock);
                 s->vw = vw; s->vh = vh;
+                InterlockedExchange(&s->needRedraw, 1);
                 LeaveCriticalSection(&g_lock);
             }
         }
@@ -1279,12 +1588,12 @@ static LRESULT CALLBACK MainWndProc(HWND h, UINT msg, WPARAM w, LPARAM l)
         if (Screen* s = ScreenBySerial(static_cast<UINT>(w)))
         {
             wchar_t text[256];
-            _snwprintf_s(text, _countof(text), _TRUNCATE,
-                L"Screen %d: Windows couldn't play %s (error 0x%08X). Try an MP4 (H.264 or H.265).",
-                s->number, FileNameOf(VideoForScreen(s->id)).c_str(), static_cast<unsigned>(l));
+            _snwprintf_s(text, _countof(text), _TRUNCATE, L"Windows couldn't play %s (error 0x%08X). Try an MP4 (H.264 or H.265).",
+                FileNameOf(s->wall.path).c_str(), static_cast<unsigned>(l));
             ShowBalloon(L"Stillframe can't play that video", text);
-            DestroyEngine(*s);
-            s->failed = true;   // stop retrying until a different video is chosen
+            s->failed = true;
+            s->failedPath = s->wall.path;
+            UnloadContent(*s);
             Evaluate();
         }
         return 0;
@@ -1295,7 +1604,7 @@ static LRESULT CALLBACK MainWndProc(HWND h, UINT msg, WPARAM w, LPARAM l)
             auto* pbs = reinterpret_cast<POWERBROADCAST_SETTING*>(l);
             if (pbs && pbs->PowerSetting == GUID_CONSOLE_DISPLAY_STATE && pbs->DataLength >= sizeof(DWORD))
             {
-                g_displayOff = (*reinterpret_cast<DWORD*>(pbs->Data) == 0);
+                g_displayOff = *reinterpret_cast<DWORD*>(pbs->Data) == 0;
                 Evaluate();
             }
         }
@@ -1312,24 +1621,28 @@ static LRESULT CALLBACK MainWndProc(HWND h, UINT msg, WPARAM w, LPARAM l)
         if (w == SPI_SETWORKAREA) { RebuildScreens(); Evaluate(); }
         return 0;
     case WM_DESTROY:
-        KillTimer(h, TIMER_RECHECK);
+    {
+        KillTimer(h, TIMER_RECHECK); KillTimer(h, TIMER_PLAYLIST); KillTimer(h, TIMER_STATS);
         if (g_hookFg) UnhookWinEvent(g_hookFg);
         if (g_hookMin) UnhookWinEvent(g_hookMin);
         WTSUnRegisterSessionNotification(h);
         if (g_displayNotify) UnregisterPowerSettingNotification(g_displayNotify);
-        for (auto& s : g_screens) DestroyScreen(*s);
+        for (Screen* s : ActiveScreens()) DestroyScreenWindow(*s);
         RepaintDesktop();
-        if (g_ui) { DestroyWindow(g_ui); g_ui = nullptr; }
         RemoveTrayIcon();
+        wchar_t status[MAX_PATH];
+        _snwprintf_s(status, MAX_PATH, _TRUNCATE, L"%s\\status.ini", g_dataDir);
+        DeleteFileW(status);   // tells the window the player isn't running
         PostQuitMessage(0);
         return 0;
+    }
     }
     return DefWindowProcW(h, msg, w, l);
 }
 
-// ---------------------------------------------------------------------------
-// Start-up helpers
-// ---------------------------------------------------------------------------
+// ===========================================================================
+// Start-up
+// ===========================================================================
 static int CloseWindowOfClass(const wchar_t* cls)
 {
     HWND running = FindWindowW(cls, nullptr);
@@ -1340,32 +1653,6 @@ static int CloseWindowOfClass(const wchar_t* cls)
     PostMessageW(running, WM_CLOSE, 0, 0);
     if (proc) { WaitForSingleObject(proc, 5000); CloseHandle(proc); }
     return 0;
-}
-
-// The app used to be called "Lull": close it, take over its video, remove its autostart.
-static void MigrateFromLull(const wchar_t* localAppData)
-{
-    CloseWindowOfClass(L"LullMainWnd_v1");
-    RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN_KEY, L"Lull");
-    if (GetFileAttributesW(g_iniPath) != INVALID_FILE_ATTRIBUTES) return;
-    wchar_t oldIni[MAX_PATH];
-    _snwprintf_s(oldIni, MAX_PATH, _TRUNCATE, L"%s\\Lull\\Lull.ini", localAppData);
-    FILE* f = nullptr;
-    if (_wfopen_s(&f, oldIni, L"r, ccs=UTF-8") != 0 || !f) return;
-    wchar_t line[2048];
-    while (fgetws(line, 2048, f))
-    {
-        std::wstring s = Trim(line);
-        if (s.rfind(L"video", 0) == 0 && s.find(L'=') != std::wstring::npos)
-        {
-            std::wstring v = Trim(s.substr(s.find(L'=') + 1));
-            MONITORINFOEXW mi = {}; mi.cbSize = sizeof(mi);
-            GetMonitorInfoW(MonitorFromPoint(POINT{ 0, 0 }, MONITOR_DEFAULTTOPRIMARY), &mi);
-            if (!v.empty()) SetVideoForScreen(mi.szDevice, v);
-        }
-    }
-    fclose(f);
-    SaveConfig();
 }
 
 static void BeNiceToGames()
@@ -1381,6 +1668,12 @@ static void BeNiceToGames()
 int WINAPI wWinMain(_In_ HINSTANCE hInst, _In_opt_ HINSTANCE, _In_ LPWSTR cmdLine, _In_ int)
 {
     if (cmdLine && wcsstr(cmdLine, L"--exit")) return CloseWindowOfClass(MAIN_CLASS);
+    if (cmdLine && wcsstr(cmdLine, L"--reload"))
+    {
+        HWND running = FindWindowW(MAIN_CLASS, nullptr);
+        if (running) PostMessageW(running, RegisterWindowMessageW(L"Stillframe.Reload"), 0, 0);
+        return 0;
+    }
     if (cmdLine && wcsstr(cmdLine, L"--cleanup"))
     {
         CloseWindowOfClass(MAIN_CLASS);
@@ -1388,25 +1681,43 @@ int WINAPI wWinMain(_In_ HINSTANCE hInst, _In_opt_ HINSTANCE, _In_ LPWSTR cmdLin
         return 0;
     }
 
-    // Video passed on the command line ("Open with" / drag onto the exe).
     std::wstring argVideo;
-    int argc = 0;
-    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-    for (int i = 1; argv && i < argc; ++i)
     {
-        const wchar_t* c = nullptr;
-        if (!_wcsicmp(argv[i], L"--video") && i + 1 < argc) c = argv[++i];
-        else if (argv[i][0] != L'-') c = argv[i];
-        wchar_t full[MAX_PATH];
-        if (c && GetFullPathNameW(c, MAX_PATH, full, nullptr) && FileExists(full)) argVideo = full;
+        int argc = 0;
+        LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+        for (int i = 1; argv && i < argc; ++i)
+        {
+            const wchar_t* c = nullptr;
+            if (!_wcsicmp(argv[i], L"--video") && i + 1 < argc) c = argv[++i];
+            else if (argv[i][0] != L'-') c = argv[i];
+            wchar_t full[MAX_PATH] = {};
+            if (c && GetFullPathNameW(c, MAX_PATH, full, nullptr) && FileExists(full)) argVideo = full;
+        }
+        if (argv) LocalFree(argv);
     }
-    if (argv) LocalFree(argv);
+    if (!argVideo.empty())
+    {
+        wchar_t local[MAX_PATH] = {};
+        SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, 0, local);
+        _snwprintf_s(g_dataDir, MAX_PATH, _TRUNCATE, L"%s\\Stillframe", local);
+        CreateDirectoryW(g_dataDir, nullptr);
+        _snwprintf_s(g_iniPath, MAX_PATH, _TRUNCATE, L"%s\\Stillframe.ini", g_dataDir);
+        AddToLibraryOnMainScreen(argVideo);
+    }
 
     HANDLE mutex = CreateMutexW(nullptr, TRUE, APP_MUTEX);
     if (GetLastError() == ERROR_ALREADY_EXISTS)
     {
+        if (!argVideo.empty())
+        {
+            HWND running = FindWindowW(MAIN_CLASS, nullptr);
+            if (running) PostMessageW(running, RegisterWindowMessageW(L"Stillframe.Reload"), 0, 0);
+            if (mutex) CloseHandle(mutex);
+            return 0;
+        }
+        // Already running: a second launch means "show me Stillframe".
         HWND running = FindWindowW(MAIN_CLASS, nullptr);
-        if (running) PostMessageW(running, WM_SF_SHOW, 0, 0);
+        if (running && !(cmdLine && wcsstr(cmdLine, L"--minimized"))) PostMessageW(running, WM_TRAYICON, 0, WM_LBUTTONUP);
         if (mutex) CloseHandle(mutex);
         return 0;
     }
@@ -1415,8 +1726,8 @@ int WINAPI wWinMain(_In_ HINSTANCE hInst, _In_opt_ HINSTANCE, _In_ LPWSTR cmdLin
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
     MFStartup(MF_VERSION, MFSTARTUP_LITE);
-    Gdiplus::GdiplusStartupInput gsi;
-    Gdiplus::GdiplusStartup(&g_gdiplus, &gsi, nullptr);
+    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&g_wic))))
+        g_wic = nullptr;   // images/GIFs then report as unplayable; video still works
     BeNiceToGames();
     InitializeCriticalSection(&g_lock);
     g_hInst = hInst;
@@ -1427,12 +1738,15 @@ int WINAPI wWinMain(_In_ HINSTANCE hInst, _In_opt_ HINSTANCE, _In_ LPWSTR cmdLin
     _snwprintf_s(g_dataDir, MAX_PATH, _TRUNCATE, L"%s\\Stillframe", local);
     CreateDirectoryW(g_dataDir, nullptr);
     _snwprintf_s(g_iniPath, MAX_PATH, _TRUNCATE, L"%s\\Stillframe.ini", g_dataDir);
+
+    // Lull was the old name: close it and remove its autostart before taking over.
+    CloseWindowOfClass(L"LullMainWnd_v1");
+    RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN_KEY, L"Lull");
+    MigrateOldConfig(local);
     LoadConfig();
-    MigrateFromLull(local);
 
     g_wmTaskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
-    g_iconBig = static_cast<HICON>(LoadImageW(hInst, MAKEINTRESOURCEW(1), IMAGE_ICON,
-        GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), 0));
+    g_wmReload = RegisterWindowMessageW(L"Stillframe.Reload");
     g_iconSmall = static_cast<HICON>(LoadImageW(hInst, MAKEINTRESOURCEW(1), IMAGE_ICON,
         GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0));
 
@@ -1441,7 +1755,6 @@ int WINAPI wWinMain(_In_ HINSTANCE hInst, _In_opt_ HINSTANCE, _In_ LPWSTR cmdLin
     wc.hInstance = hInst;
     wc.lpszClassName = MAIN_CLASS;
     RegisterClassExW(&wc);
-
     WNDCLASSEXW vc = { sizeof(vc) };
     vc.lpfnWndProc = VideoWndProc;
     vc.hInstance = hInst;
@@ -1449,43 +1762,17 @@ int WINAPI wWinMain(_In_ HINSTANCE hInst, _In_opt_ HINSTANCE, _In_ LPWSTR cmdLin
     vc.lpszClassName = VIDEO_CLASS;
     RegisterClassExW(&vc);
 
-    WNDCLASSEXW uc = { sizeof(uc) };
-    uc.lpfnWndProc = UiWndProc;
-    uc.hInstance = hInst;
-    uc.hIcon = g_iconBig;
-    uc.hIconSm = g_iconSmall;
-    uc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    uc.lpszClassName = UI_CLASS;
-    RegisterClassExW(&uc);
-
     g_hwnd = CreateWindowExW(0, MAIN_CLASS, APP_NAME, 0, 0, 0, 0, 0, nullptr, nullptr, hInst, nullptr);
-    g_ui = CreateWindowExW(0, UI_CLASS, APP_NAME, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
-        CW_USEDEFAULT, CW_USEDEFAULT, 780, 690, nullptr, nullptr, hInst, nullptr);
-    BOOL dark = TRUE;
-    DwmSetWindowAttribute(g_ui, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
-    COLORREF caption = RGB(16, 17, 24);
-    DwmSetWindowAttribute(g_ui, 35 /* DWMWA_CAPTION_COLOR */, &caption, sizeof(caption));
-
+    ChangeWindowMessageFilterEx(g_hwnd, g_wmReload, MSGFLT_ALLOW, nullptr);
     AddTrayIcon();
-    g_hookFg = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr,
-        WinEventProc, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
-    g_hookMin = SetWinEventHook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND, nullptr,
-        WinEventProc, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+    g_hookFg = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr, WinEventProc, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+    g_hookMin = SetWinEventHook(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND, nullptr, WinEventProc, 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
     WTSRegisterSessionNotification(g_hwnd, NOTIFY_FOR_THIS_SESSION);
     g_displayNotify = RegisterPowerSettingNotification(g_hwnd, &GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
 
     RebuildScreens();
-    if (!argVideo.empty())
-    {
-        for (auto& s : g_screens) if (s->primary) ApplyVideo(*s, argVideo);
-        g_cfg.userPaused = false;
-        SaveConfig();
-    }
-    for (size_t i = 0; i < g_screens.size(); ++i) if (g_screens[i]->primary) g_selected = static_cast<int>(i);
     Evaluate();
-
-    bool anyVideo = std::any_of(g_cfg.videos.begin(), g_cfg.videos.end(), [](const ScreenVideo& v) { return !v.video.empty(); });
-    if (!startMinimized || !anyVideo) ShowUi();
+    if (!startMinimized) OpenAppWindow();
 
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0)
@@ -1495,10 +1782,12 @@ int WINAPI wWinMain(_In_ HINSTANCE hInst, _In_opt_ HINSTANCE, _In_ LPWSTR cmdLin
     }
 
     StopRenderThread();
+    EnterCriticalSection(&g_lock);
     ReleaseD3D();
-    if (g_iconBig) DestroyIcon(g_iconBig);
+    LeaveCriticalSection(&g_lock);
+    if (g_pdhQuery) PdhCloseQuery(g_pdhQuery);
+    SafeRelease(g_wic);
     if (g_iconSmall) DestroyIcon(g_iconSmall);
-    Gdiplus::GdiplusShutdown(g_gdiplus);
     MFShutdown();
     CoUninitialize();
     if (mutex) CloseHandle(mutex);

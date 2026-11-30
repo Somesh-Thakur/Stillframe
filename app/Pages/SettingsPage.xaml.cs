@@ -1,0 +1,61 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.Win32;
+
+namespace Stillframe;
+
+public sealed partial class SettingsPage : Page
+{
+    const string RunKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
+    bool _loading = true;
+    Store S => Store.Instance;
+
+    public SettingsPage()
+    {
+        InitializeComponent();
+        var st = S.Settings;
+        GameBox.SelectedIndex = st.FreeAllScreens ? 0 : 1;
+        FpsBox.SelectedIndex = st.MaxFps switch { <= 15 => 0, <= 24 => 1, <= 30 => 2, _ => 3 };
+        MaxBox.IsOn = st.PauseWhenMaximized;
+        BatteryBox.IsOn = st.PauseOnBattery;
+        SoundBox.IsOn = st.Sound;
+        PauseBox.IsOn = st.Paused;
+        using (var k = Registry.CurrentUser.OpenSubKey(RunKey)) StartupBox.IsOn = k?.GetValue("Stillframe") != null;
+        VersionText.Text = $"Stillframe {typeof(App).Assembly.GetName().Version?.ToString(3)}";
+        AboutIcon.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "Stillframe.ico")));
+        _loading = false;
+    }
+
+    void Push()
+    {
+        if (_loading) return;
+        var st = S.Settings;
+        st.FreeAllScreens = GameBox.SelectedIndex != 1;
+        st.MaxFps = int.Parse((string)((ComboBoxItem)FpsBox.SelectedItem).Tag);
+        st.PauseWhenMaximized = MaxBox.IsOn;
+        st.PauseOnBattery = BatteryBox.IsOn;
+        st.Sound = SoundBox.IsOn;
+        st.Paused = PauseBox.IsOn;
+        S.Save();
+    }
+
+    void Changed(object sender, SelectionChangedEventArgs e) => Push();
+    void Toggled(object sender, RoutedEventArgs e) => Push();
+
+    void Startup_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (_loading) return;
+        using var k = Registry.CurrentUser.CreateSubKey(RunKey);
+        if (StartupBox.IsOn) k.SetValue("Stillframe", $"\"{S.PlayerExe}\" --minimized");
+        else k.DeleteValue("Stillframe", false);
+    }
+
+    void DataFolder_Click(object sender, RoutedEventArgs e) =>
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(S.DataDir) { UseShellExecute = true });
+
+    void Quit_Click(object sender, RoutedEventArgs e)
+    {
+        S.QuitPlayer();
+        App.Window?.Close();
+    }
+}

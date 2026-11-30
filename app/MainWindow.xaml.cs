@@ -1,0 +1,79 @@
+using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+
+namespace Stillframe;
+
+public sealed partial class MainWindow : Window
+{
+    readonly DispatcherTimer _statusTimer = new() { Interval = TimeSpan.FromSeconds(2) };
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(AppTitleBar);
+        var icon = System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "Stillframe.ico");
+        AppWindow.SetIcon(icon);
+        TitleIcon.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(icon));
+        AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
+
+        // Open at a comfortable size, centred, scaled for the monitor's DPI.
+        var scale = GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this)) / 96.0;
+        var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
+        int w = Math.Min((int)(1280 * scale), area.Width - 40), h = Math.Min((int)(820 * scale), area.Height - 40);
+        AppWindow.MoveAndResize(new Windows.Graphics.RectInt32(area.X + (area.Width - w) / 2, area.Y + (area.Height - h) / 2, w, h));
+
+        Store.Instance.ReadStatus();
+        Store.Instance.Load();
+        Store.Instance.StatusChanged += UpdateStatusBar;
+        UpdateStatusBar();
+        _statusTimer.Tick += (_, _) => { Store.Instance.ReadStatus(); Store.Instance.LoadStats(); };
+        _statusTimer.Start();
+
+        ContentFrame.Navigate(typeof(LibraryPage));
+        Closed += (_, _) => _statusTimer.Stop();
+        Activated += (_, e) =>
+        {
+            // Pick up changes made from the tray (pause) while the window was in the background.
+            if (e.WindowActivationState != WindowActivationState.Deactivated) Store.Instance.ReadStatus();
+        };
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr hwnd);
+
+    void Nav_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
+    {
+        var page = args.IsSettingsSelected ? typeof(SettingsPage) : (args.SelectedItemContainer?.Tag as string) switch
+        {
+            "playlists" => typeof(PlaylistsPage),
+            "rules" => typeof(RulesPage),
+            _ => typeof(LibraryPage),
+        };
+        if (ContentFrame.CurrentSourcePageType != page) ContentFrame.Navigate(page);
+    }
+
+    void UpdateStatusBar()
+    {
+        var st = Store.Instance.Status;
+        var screens = st.Screens.Where(s => s.Id != "__span__").ToList();
+        int playing = st.Screens.Count(s => s.State == "playing");
+        int paused = st.Screens.Count(s => s.State == "paused");
+        string text; Brush dot;
+        if (!st.Running) { text = "Stillframe isn't running"; dot = Res("SystemFillColorCriticalBrush"); }
+        else if (Store.Instance.Settings.Paused) { text = "Paused"; dot = Res("SystemFillColorCautionBrush"); }
+        else if (st.Game) { text = "Resting while you play"; dot = Res("SystemFillColorNeutralBrush"); }
+        else if (st.Span && playing > 0) { text = "Playing across all screens"; dot = Res("SystemFillColorSuccessBrush"); }
+        else if (playing > 0) { text = screens.Count > 1 ? $"Playing on {playing} of {screens.Count} screens" : "Playing"; dot = Res("SystemFillColorSuccessBrush"); }
+        else if (paused > 0) { text = "Paused behind your windows"; dot = Res("SystemFillColorCautionBrush"); }
+        else { text = "No wallpaper set"; dot = Res("SystemFillColorNeutralBrush"); }
+        StatusText.Text = text;
+        StatusDot.Fill = dot;
+        GameText.Text = st.Game ? "Game detected: wallpapers unloaded" :
+                        st.Rule.Length > 0 ? $"App rule active: {st.Rule}" : "Game mode ready";
+        CostText.Text = st.Running ? $"Stillframe right now: {st.Cpu:0.0}% CPU  ·  {st.Gpu:0}% GPU" : "";
+    }
+
+    static Brush Res(string key) => (Brush)Application.Current.Resources[key];
+}
