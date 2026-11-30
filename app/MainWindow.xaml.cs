@@ -19,7 +19,7 @@ public sealed partial class MainWindow : Window
         TitleIcon.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(icon));
         AppWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
 
-        // Open at a comfortable size, centred, scaled for the monitor's DPI.
+        // Fixed size, centred, scaled for the monitor's DPI (smaller only if the screen can't fit it).
         var scale = GetDpiForWindow(WinRT.Interop.WindowNative.GetWindowHandle(this)) / 96.0;
         var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
         int w = Math.Min((int)(1280 * scale), area.Width - 40), h = Math.Min((int)(820 * scale), area.Height - 40);
@@ -32,18 +32,18 @@ public sealed partial class MainWindow : Window
         _statusTimer.Tick += (_, _) => { Store.Instance.ReadStatus(); Store.Instance.LoadStats(); };
         _statusTimer.Start();
 
-        // Keep the layout usable: below this size things would start to overlap.
+        // One fixed size: the layout is designed for it, so no resizing and no maximize button.
         if (AppWindow.Presenter is OverlappedPresenter op)
         {
-            op.PreferredMinimumWidth = (int)(960 * scale);
-            op.PreferredMinimumHeight = (int)(620 * scale);
+            op.IsResizable = false;
+            op.IsMaximizable = false;
+            op.IsMinimizable = false;   // our own minimize button replaces it (see MainWindow.xaml)
         }
 
         // "--page taskbar" (from the Hub button's Settings) opens straight on that page.
         var startPage = Environment.GetCommandLineArgs().SkipWhile(a => a != "--page").Skip(1).FirstOrDefault();
         var startItem = Nav.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i => (i.Tag as string) == startPage);
-        if (startItem != null) Nav.SelectedItem = startItem;
-        else ContentFrame.Navigate(typeof(LibraryPage));
+        Nav.SelectedItem = startItem ?? Nav.MenuItems.OfType<NavigationViewItem>().First();
         Closed += (_, _) => _statusTimer.Stop();
         Activated += (_, e) =>
         {
@@ -53,6 +53,10 @@ public sealed partial class MainWindow : Window
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr hwnd);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool ShowWindow(IntPtr hwnd, int cmd);
+
+    void Minimize_Click(object sender, RoutedEventArgs e) =>
+        ShowWindow(WinRT.Interop.WindowNative.GetWindowHandle(this), 6 /* SW_MINIMIZE */);
 
     void Nav_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {

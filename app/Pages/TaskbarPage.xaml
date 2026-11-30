@@ -5,7 +5,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
     <ScrollViewer>
-        <StackPanel Padding="32,24,32,32" Spacing="4" MaxWidth="960" HorizontalAlignment="Stretch">
+        <StackPanel Padding="32,24,32,32" Spacing="4">
             <TextBlock Text="Taskbar" Style="{StaticResource TitleTextBlockStyle}" />
             <TextBlock Text="Make your taskbar part of the wallpaper: see-through, on any edge, with the day on the clock."
                        Style="{StaticResource BodyTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" Margin="0,0,0,8" />
@@ -37,10 +37,10 @@
                     <GridView x:Name="EdgePicker" Grid.Row="1" Grid.Column="1" SelectionMode="Single" SelectionChanged="Changed"
                               IsItemClickEnabled="False" AutomationProperties.Name="Taskbar edge">
                         <GridView.Items>
-                            <GridViewItem Tag="bottom" Content="Bottom" Width="120" Height="40" />
-                            <GridViewItem Tag="top" Content="Top" Width="120" Height="40" />
-                            <GridViewItem Tag="left" Content="Left" Width="120" Height="40" />
-                            <GridViewItem Tag="right" Content="Right" Width="120" Height="40" />
+                            <GridViewItem Tag="bottom" Content="Bottom" Width="150" Height="40" />
+                            <GridViewItem Tag="top" Content="Top" Width="150" Height="40" />
+                            <GridViewItem Tag="left" Content="Left" Width="150" Height="40" />
+                            <GridViewItem Tag="right" Content="Right" Width="150" Height="40" />
                         </GridView.Items>
                     </GridView>
                 </Grid>
@@ -69,11 +69,11 @@
                     </StackPanel>
                     <GridView x:Name="StylePicker" Grid.Row="1" Grid.Column="1" SelectionMode="Single" SelectionChanged="Changed" AutomationProperties.Name="Taskbar style">
                         <GridView.Items>
-                            <GridViewItem Tag="clear" Content="Clear" Width="120" Height="40" />
-                            <GridViewItem Tag="acrylic" Content="Acrylic" Width="120" Height="40" />
-                            <GridViewItem Tag="blur" Content="Blur" Width="120" Height="40" />
-                            <GridViewItem Tag="tinted" Content="Tinted" Width="120" Height="40" />
-                            <GridViewItem Tag="opaque" Content="Windows default" Width="140" Height="40" />
+                            <GridViewItem Tag="clear" Content="Clear" Width="150" Height="40" />
+                            <GridViewItem Tag="acrylic" Content="Acrylic" Width="150" Height="40" />
+                            <GridViewItem Tag="blur" Content="Blur" Width="150" Height="40" />
+                            <GridViewItem Tag="tinted" Content="Tinted" Width="150" Height="40" />
+                            <GridViewItem Tag="opaque" Content="Windows default" Width="150" Height="40" />
                         </GridView.Items>
                     </GridView>
                 </Grid>

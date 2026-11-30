@@ -37,13 +37,16 @@
                     </DataTemplate>
                 </ListView.ItemTemplate>
             </ListView>
-            <StackPanel x:Name="ListEmpty" Grid.Row="1" Spacing="8" VerticalAlignment="Center">
-                <TextBlock Text="Rotate your wallpapers" Style="{StaticResource BodyStrongTextBlockStyle}" HorizontalAlignment="Center" />
-                <TextBlock Text="Change wallpaper every few minutes, or by time of day: calm in the morning, neon at night."
-                           TextWrapping="Wrap" TextAlignment="Center" Style="{StaticResource CaptionTextBlockStyle}"
-                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-            </StackPanel>
         </Grid>
+
+        <StackPanel x:Name="ListEmpty" Grid.Column="1" Spacing="12" MaxWidth="380" VerticalAlignment="Center" HorizontalAlignment="Center">
+            <FontIcon Glyph="&#xE8FD;" FontSize="40" Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+            <TextBlock Text="Rotate your wallpapers" Style="{StaticResource SubtitleTextBlockStyle}" HorizontalAlignment="Center" />
+            <TextBlock Text="Change wallpaper every few minutes, or by time of day: calm in the morning, neon at night."
+                       TextWrapping="Wrap" TextAlignment="Center" Style="{StaticResource BodyTextBlockStyle}"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            <Button Content="Create a playlist" Style="{StaticResource AccentButtonStyle}" HorizontalAlignment="Center" Margin="0,8,0,0" Click="New_Click" />
+        </StackPanel>
 
         <!-- Editor -->
         <ScrollViewer Grid.Column="1">

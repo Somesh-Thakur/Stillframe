@@ -29,11 +29,11 @@
             <GridView x:Name="SceneGrid" Grid.Row="1" SelectionMode="None" Padding="0,0,0,24">
                 <GridView.ItemTemplate>
                     <DataTemplate x:DataType="local:SceneCard">
-                        <Grid Width="300" Margin="0,0,8,8" RowSpacing="0" CornerRadius="8"
+                        <Grid Width="320" Margin="0,0,8,8" RowSpacing="0" CornerRadius="8"
                               Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                               BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
                             <Grid.RowDefinitions>
-                                <RowDefinition Height="168" />
+                                <RowDefinition Height="180" />
                                 <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
                             <Image Source="{x:Bind Thumbnail}" Stretch="UniformToFill" />
@@ -94,11 +94,11 @@
             <GridView x:Name="VideoGrid" Grid.Row="2" SelectionMode="None" Padding="0,0,0,12">
                 <GridView.ItemTemplate>
                     <DataTemplate x:DataType="local:PexelsCard">
-                        <Grid Width="300" Margin="0,0,8,8" CornerRadius="8"
+                        <Grid Width="320" Margin="0,0,8,8" CornerRadius="8"
                               Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                               BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
                             <Grid.RowDefinitions>
-                                <RowDefinition Height="168" />
+                                <RowDefinition Height="180" />
                                 <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
                             <Grid Background="Black" PointerEntered="Thumb_PointerEntered" PointerExited="Thumb_PointerExited"
@@ -129,11 +129,9 @@
             </GridView>
 
             <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="4" Padding="0,4,0,12">
-                <TextBlock Text="Videos provided by" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center"
-                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                <HyperlinkButton Content="Pexels" NavigateUri="https://www.pexels.com" Padding="2,0" FontSize="12" />
-                <TextBlock Text=". Downloads go to your Videos\Stillframe folder." Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center"
-                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <TextBlock Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}">
+                    Videos provided by <Hyperlink NavigateUri="https://www.pexels.com">Pexels</Hyperlink>. Downloads go to your Videos\Stillframe folder.
+                </TextBlock>
             </StackPanel>
         </Grid>
     </Grid>

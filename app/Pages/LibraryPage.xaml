@@ -80,9 +80,9 @@
                       SelectionChanged="Gallery_SelectionChanged" Padding="0,0,0,24">
                 <GridView.ItemTemplate>
                     <DataTemplate x:DataType="local:Wallpaper">
-                        <Grid Width="232" RowSpacing="8" Padding="0,0,0,6">
+                        <Grid Width="210" RowSpacing="8" Padding="0,0,0,6">
                             <Grid.RowDefinitions>
-                                <RowDefinition Height="130" />
+                                <RowDefinition Height="118" />
                                 <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
                             <Border CornerRadius="6" Background="{ThemeResource ControlFillColorSecondaryBrush}">

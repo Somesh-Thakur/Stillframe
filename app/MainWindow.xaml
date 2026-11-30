@@ -16,7 +16,14 @@
         </Grid.RowDefinitions>
 
         <!-- Title bar -->
-        <Grid x:Name="AppTitleBar" Padding="16,0,0,0" ColumnSpacing="12">
+        <!-- Fixed-size window: Windows would still draw a greyed-out maximize button next to its
+             own minimize, so both are hidden and this minimize sits beside the system close button. -->
+        <Button x:Name="MinimizeButton" Click="Minimize_Click" HorizontalAlignment="Right" VerticalAlignment="Top"
+                Width="46" Height="48" Margin="0,0,46,0" Padding="0" CornerRadius="0" BorderThickness="0"
+                Background="Transparent" ToolTipService.ToolTip="Minimize" AutomationProperties.Name="Minimize">
+            <FontIcon Glyph="&#xE921;" FontSize="10" />
+        </Button>
+        <Grid x:Name="AppTitleBar" Padding="16,0,0,0" Margin="0,0,92,0" ColumnSpacing="12">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />

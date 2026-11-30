@@ -6,7 +6,7 @@
     xmlns:local="using:Stillframe">
 
     <ScrollViewer>
-        <StackPanel Padding="32,24,32,32" Spacing="8" MaxWidth="900" HorizontalAlignment="Left">
+        <StackPanel Padding="32,24,32,32" Spacing="8">
             <TextBlock Text="App rules" Style="{StaticResource TitleTextBlockStyle}" />
             <TextBlock Style="{StaticResource BodyTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"
                        Text="Tell Stillframe what to do while a particular app is in front: free everything for a windowed game, pause for a video editor, or switch to a calmer wallpaper while you work." />

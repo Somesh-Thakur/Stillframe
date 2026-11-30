@@ -16,7 +16,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\Stillframe.ico</ApplicationIcon>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
-    <Version>1.4.0</Version>
+    <Version>1.4.1</Version>
     <Product>Stillframe</Product>
     <Description>Stillframe live wallpaper</Description>
     <InvariantGlobalization>false</InvariantGlobalization>
