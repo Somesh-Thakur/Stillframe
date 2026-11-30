@@ -935,6 +935,8 @@ static bool LaunchWebHost(Screen& s, const Wallpaper& w)
         for (wchar_t c : w.path) u += (c == L'\\') ? L'/' : c;
         url = u;
     }
+    // A quote would end the --url argument early and let the rest be read as other options.
+    url.erase(std::remove(url.begin(), url.end(), L'"'), url.end());
     bool muted = !(g_cfg.sound && (s.primary || &s == g_span.get()));
     std::wstring cmd = L"\"" + host + L"\" --parent " + std::to_wstring(reinterpret_cast<UINT_PTR>(s.wnd)) +
                        L" --muted " + (muted ? L"1" : L"0") + L" --url \"" + url + L"\"";

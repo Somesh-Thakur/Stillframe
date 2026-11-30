@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stillframe: live wallpapers that step aside when you play</title>
+<meta name="description" content="Free live wallpaper app for Windows 11. Videos, animated scenes and web pages on your desktop, a see-through taskbar, and zero cost while you game.">
+<meta property="og:title" content="Stillframe">
+<meta property="og:description" content="Live wallpapers that step aside when you play. Free for Windows 11.">
+<meta property="og:image" content="https://someshthakur.tech/Stillframe/assets/discover.png">
+<meta name="theme-color" content="#1C1A33">
+<link rel="icon" href="assets/icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="top">
+  <a class="brand" href="#"><img src="assets/icon.png" alt="" width="28" height="28">Stillframe</a>
+  <nav>
+    <a href="#features">Features</a>
+    <a href="#gaming">Gaming</a>
+    <a href="#install">Install</a>
+    <a href="https://github.com/Somesh-Thakur/Stillframe">GitHub</a>
+  </nav>
+</header>
+
+<main>
+  <section class="hero">
+    <div class="hero-copy">
+      <h1>Your desktop moves.<br>Your game gets everything.</h1>
+      <p class="lede">Stillframe plays videos, animated scenes and web pages as your Windows wallpaper. The moment a game goes fullscreen, it unloads completely and hands back every bit of CPU and GPU.</p>
+      <div class="actions">
+        <a class="btn primary" href="https://github.com/Somesh-Thakur/Stillframe/releases/latest/download/Stillframe-Setup.exe">Download for Windows</a>
+        <a class="btn" href="#install">Install with winget</a>
+      </div>
+      <p class="fine">Free and open source. Windows 11, 64-bit. 67 MB.</p>
+    </div>
+
+    <figure class="demo" aria-label="Demo: a desktop with a live wallpaper">
+      <div class="screen" id="screen">
+        <canvas id="wall" aria-hidden="true"></canvas>
+        <div class="game" id="game" aria-hidden="true">
+          <span>Your game, fullscreen</span>
+        </div>
+        <div class="taskbar" aria-hidden="true"><i></i><i></i><i></i><i></i><b>Mon, 30-11</b></div>
+      </div>
+      <figcaption>
+        <button class="btn toggle" id="toggle" aria-pressed="false">Launch a game</button>
+        <output id="meter" aria-live="polite"><span class="dot"></span><span id="meter-text">Playing: 0.4% CPU, 6% GPU</span></output>
+      </figcaption>
+    </figure>
+  </section>
+
+  <section id="features" class="features">
+    <h2>Everything you'd want on a desktop</h2>
+    <div class="feature-grid">
+      <article>
+        <h3>Any wallpaper you like</h3>
+        <p>Videos (MP4, MKV, WebM, MOV), images, GIFs and full web pages. Drag in your own, or search thousands of free HD videos from Pexels without leaving the app.</p>
+      </article>
+      <article>
+        <h3>Scenes that react</h3>
+        <p>Eight original animated scenes, each only a few kilobytes. Some pulse with the music playing on your PC, some follow your mouse, and every one has its own colour and speed settings.</p>
+      </article>
+      <article>
+        <h3>Every screen, your way</h3>
+        <p>A different wallpaper on each monitor, or one video spread across all of them. Playlists change the wallpaper every few minutes or by time of day.</p>
+      </article>
+      <article>
+        <h3>A taskbar that disappears</h3>
+        <p>Make the Windows 11 taskbar clear, blurred or tinted so the wallpaper shows through. Move it to any edge, put the icons on the left, and show the day on the clock.</p>
+      </article>
+    </div>
+
+    <figure class="shot wide">
+      <img src="assets/discover.png" alt="The Discover page in Stillframe, showing animated scenes like Aurora, Dusk ocean and Fireflies" loading="lazy" width="1264" height="811">
+    </figure>
+
+    <div class="scene-strip" aria-label="Built-in scenes">
+      <figure><img src="assets/scene-aurora.jpg" alt="" loading="lazy"><figcaption>Aurora</figcaption></figure>
+      <figure><img src="assets/scene-synthwave.jpg" alt="" loading="lazy"><figcaption>Synthwave</figcaption></figure>
+      <figure><img src="assets/scene-dusk-ocean.jpg" alt="" loading="lazy"><figcaption>Dusk ocean</figcaption></figure>
+      <figure><img src="assets/scene-fireflies.jpg" alt="" loading="lazy"><figcaption>Fireflies</figcaption></figure>
+      <figure><img src="assets/scene-lava.jpg" alt="" loading="lazy"><figcaption>Lava lamp</figcaption></figure>
+      <figure><img src="assets/scene-liquid.jpg" alt="" loading="lazy"><figcaption>Liquid</figcaption></figure>
+      <figure><img src="assets/scene-spectrum.jpg" alt="" loading="lazy"><figcaption>Pulse ring</figcaption></figure>
+      <figure><img src="assets/scene-starfield.jpg" alt="" loading="lazy"><figcaption>Warp</figcaption></figure>
+    </div>
+  </section>
+
+  <section id="gaming" class="gaming">
+    <div class="gaming-copy">
+      <h2>Built for people who play</h2>
+      <p>Most live wallpaper apps keep running in the background and take frames from your game. Stillframe is a small native C++ player that only works when you can actually see it.</p>
+      <dl class="rules">
+        <div><dt>A game goes fullscreen</dt><dd>The wallpaper is unloaded from your graphics card, exclusive or borderless. No setup, no game list.</dd></div>
+        <div><dt>A window is maximized</dt><dd>Only the covered screen pauses. The others keep playing.</dd></div>
+        <div><dt>You're on battery</dt><dd>Everything pauses until you plug in.</dd></div>
+        <div><dt>You lock the PC or the screen sleeps</dt><dd>Nothing runs at all.</dd></div>
+        <div><dt>A particular app is in front</dt><dd>App rules let you pause, free everything or switch wallpaper for a windowed game or a video editor.</dd></div>
+      </dl>
+      <p class="measure">Every wallpaper shows what it costs on <em>your</em> PC. Press Measure and Stillframe plays it for ten seconds and reports its real CPU and GPU use.</p>
+    </div>
+    <figure class="shot">
+      <img src="assets/settings.png" alt="Stillframe settings: gaming and performance options" loading="lazy" width="1264" height="811">
+    </figure>
+  </section>
+
+  <section class="taskbar-sec">
+    <figure class="shot">
+      <img src="assets/taskbar.png" alt="Stillframe's Taskbar page: edge, alignment and style options" loading="lazy" width="1264" height="811">
+    </figure>
+    <div>
+      <h2>The taskbar comes along</h2>
+      <p>Almost everyone with a live wallpaper wants a see-through taskbar, so Stillframe includes one. Pick clear, acrylic, blur, tinted or the Windows default. It only wakes up when Windows changes the taskbar, so it costs nothing while idle.</p>
+      <p>Turn it off with one switch and the normal taskbar comes straight back.</p>
+    </div>
+  </section>
+
+  <section id="install" class="install">
+    <h2>Install</h2>
+    <ol class="steps">
+      <li>
+        <h3>Download the installer</h3>
+        <p><a href="https://github.com/Somesh-Thakur/Stillframe/releases/latest/download/Stillframe-Setup.exe">Stillframe-Setup.exe</a> installs for your account only and doesn't need admin rights.</p>
+      </li>
+      <li>
+        <h3>Get past the blue warning, once</h3>
+        <p>Windows SmartScreen warns about apps it hasn't seen many downloads of yet. Click <strong>More info</strong>, then <strong>Run anyway</strong>. The warning goes away as more people install Stillframe.</p>
+      </li>
+      <li>
+        <h3>Pick a wallpaper</h3>
+        <p>Open Discover, add a scene, and it starts playing straight away.</p>
+      </li>
+    </ol>
+    <div class="winget">
+      <p>Prefer the command line? winget installs without the SmartScreen warning (the package is waiting for Microsoft's review):</p>
+      <pre><code>winget install SomeshThakur.Stillframe</code></pre>
+    </div>
+  </section>
+
+  <section class="faq">
+    <h2>Questions</h2>
+    <details><summary>Is it really free?</summary><p>Yes. Stillframe is free and open source under the MIT license. There are no ads, accounts or tracking.</p></details>
+    <details><summary>Will it lower my FPS?</summary><p>Not in fullscreen games: Stillframe unloads before your game draws its first frame. In windowed games, add an app rule to free everything while that game is in front.</p></details>
+    <details><summary>Is it safe?</summary><p>The installer is scanned by Microsoft Defender before every release, and all the code is public on GitHub. Web wallpapers can't open pop-ups, download files, open other apps or ask for your camera, microphone or location.</p></details>
+    <details><summary>How do I uninstall it?</summary><p>Settings, Apps, Installed apps, Stillframe, Uninstall. Your normal wallpaper and taskbar come back.</p></details>
+  </section>
+</main>
+
+<footer>
+  <p>Stillframe is made by <a href="https://someshthakur.tech">Somesh Thakur</a>. Videos in Discover come from <a href="https://www.pexels.com">Pexels</a>.</p>
+  <p><a href="https://github.com/Somesh-Thakur/Stillframe">Source code</a> <a href="https://github.com/Somesh-Thakur/Stillframe/releases">All releases</a> <a href="https://github.com/Somesh-Thakur/Stillframe/issues">Report a problem</a></p>
+</footer>
+
+<script src="app.js"></script>
+</body>
+</html>

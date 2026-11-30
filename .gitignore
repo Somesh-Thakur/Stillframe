@@ -20,3 +20,6 @@ app/obj/
 *.ini.tmp
 
 StillframeWeb.exe
+
+# Local tool settings
+.claude/

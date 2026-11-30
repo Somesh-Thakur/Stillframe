@@ -95,6 +95,22 @@ static void CreateWebView()
                             EventRegistrationToken tok;
                             g_view->add_NewWindowRequested(Callback<ICoreWebView2NewWindowRequestedEventHandler>(
                                 [](ICoreWebView2*, ICoreWebView2NewWindowRequestedEventArgs* a) { a->put_Handled(TRUE); return S_OK; }).Get(), &tok);
+                            // Nobody can see or answer a prompt on the desktop: refuse camera, microphone,
+                            // location, notifications and the like outright.
+                            g_view->add_PermissionRequested(Callback<ICoreWebView2PermissionRequestedEventHandler>(
+                                [](ICoreWebView2*, ICoreWebView2PermissionRequestedEventArgs* a) {
+                                    a->put_State(COREWEBVIEW2_PERMISSION_STATE_DENY); return S_OK; }).Get(), &tok);
+                            // No downloads, and no links that open other apps (mailto:, ms-settings:, ...).
+                            ComPtr<ICoreWebView2_4> v4;
+                            if (SUCCEEDED(g_view.As(&v4)))
+                                v4->add_DownloadStarting(Callback<ICoreWebView2DownloadStartingEventHandler>(
+                                    [](ICoreWebView2*, ICoreWebView2DownloadStartingEventArgs* a) {
+                                        a->put_Cancel(TRUE); a->put_Handled(TRUE); return S_OK; }).Get(), &tok);
+                            ComPtr<ICoreWebView2_18> v18;
+                            if (SUCCEEDED(g_view.As(&v18)))
+                                v18->add_LaunchingExternalUriScheme(Callback<ICoreWebView2LaunchingExternalUriSchemeEventHandler>(
+                                    [](ICoreWebView2*, ICoreWebView2LaunchingExternalUriSchemeEventArgs* a) {
+                                        a->put_Cancel(TRUE); return S_OK; }).Get(), &tok);
 
                             SetMuted(g_muted);
                             FitToParent();

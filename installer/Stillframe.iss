@@ -2,7 +2,7 @@
 ; Per-user install: no admin rights needed.
 
 #define AppName "Stillframe"
-#define AppVersion "1.4.1"
+#define AppVersion "1.4.2"
 #define AppExe "Stillframe.exe"
 
 [Setup]
@@ -10,7 +10,12 @@ AppId={{8D2B6F41-93C7-4E1A-B5D0-2A7C9E4F6B58}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
-AppPublisher=Stillframe
+AppPublisher=Somesh Thakur
+AppPublisherURL=https://someshthakur.tech/Stillframe/
+AppSupportURL=https://github.com/Somesh-Thakur/Stillframe/issues
+AppUpdatesURL=https://github.com/Somesh-Thakur/Stillframe/releases
+VersionInfoCompany=Somesh Thakur
+VersionInfoDescription=Stillframe installer
 VersionInfoVersion={#AppVersion}
 DefaultDirName={localappdata}\Programs\{#AppName}
 DefaultGroupName={#AppName}
@@ -28,6 +33,11 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.19041
 ChangesAssociations=yes
+; build-installer.bat passes /DSIGN and a "signtool" command when a code-signing certificate is set up
+#ifdef SIGN
+SignTool=signtool
+SignedUninstaller=yes
+#endif
 
 [Tasks]
 Name: "autostart"; Description: "Start Stillframe when I sign in to Windows"
