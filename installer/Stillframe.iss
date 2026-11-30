@@ -1,23 +1,24 @@
-; Lull installer (Inno Setup 6)
+; Stillframe installer (Inno Setup 6)
 ; Per-user install: no admin rights needed.
 
-#define AppName "Lull"
-#define AppVersion "1.0.0"
-#define AppExe "Lull.exe"
+#define AppName "Stillframe"
+#define AppVersion "1.1.0"
+#define AppExe "Stillframe.exe"
 
 [Setup]
-AppId={{C3E8A1D2-5B7F-4A90-8E21-4D6B9F0A7C33}
+AppId={{8D2B6F41-93C7-4E1A-B5D0-2A7C9E4F6B58}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
-AppPublisher=Lull
+AppPublisher=Stillframe
+VersionInfoVersion={#AppVersion}
 DefaultDirName={localappdata}\Programs\{#AppName}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir=Output
-OutputBaseFilename=Lull-Setup
-SetupIconFile=..\Lull.ico
+OutputBaseFilename=Stillframe-Setup
+SetupIconFile=..\Stillframe.ico
 UninstallDisplayIcon={app}\{#AppExe}
 UninstallDisplayName={#AppName}
 Compression=lzma2/max
@@ -29,12 +30,12 @@ MinVersion=10.0.19041
 ChangesAssociations=yes
 
 [Tasks]
-Name: "autostart"; Description: "Start Lull when I sign in to Windows"
-Name: "openwith"; Description: "Add Lull to ""Open with"" for video files"
+Name: "autostart"; Description: "Start Stillframe when I sign in to Windows"
+Name: "openwith"; Description: "Add Stillframe to ""Open with"" for video files"
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 
 [Files]
-Source: "..\Lull.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\Stillframe.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
@@ -42,9 +43,9 @@ Name: "{userprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"
 Name: "{userdesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopicon
 
 [Registry]
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Lull"; ValueData: """{app}\{#AppExe}"" --minimized"; Tasks: autostart; Flags: uninsdeletevalue
-; "Open with -> Lull" (does not change the default video player)
-Root: HKCU; Subkey: "Software\Classes\Applications\{#AppExe}"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "Lull (set as wallpaper)"; Tasks: openwith; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Stillframe"; ValueData: """{app}\{#AppExe}"" --minimized"; Tasks: autostart; Flags: uninsdeletevalue
+; "Open with -> Stillframe" (does not change the default video player)
+Root: HKCU; Subkey: "Software\Classes\Applications\{#AppExe}"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "Stillframe (set as wallpaper)"; Tasks: openwith; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\Applications\{#AppExe}\shell\open\command"; ValueType: string; ValueData: """{app}\{#AppExe}"" --video ""%1"""; Tasks: openwith
 Root: HKCU; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".mp4"; ValueData: ""; Tasks: openwith
 Root: HKCU; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".m4v"; ValueData: ""; Tasks: openwith
@@ -58,17 +59,17 @@ Root: HKCU; Subkey: "Software\Classes\.mkv\OpenWithList\{#AppExe}"; ValueType: n
 Root: HKCU; Subkey: "Software\Classes\.webm\OpenWithList\{#AppExe}"; ValueType: none; Tasks: openwith; Flags: uninsdeletekey
 
 [Run]
-Filename: "{app}\{#AppExe}"; Description: "Start Lull now"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\{#AppExe}"; Description: "Start Stillframe now"; Flags: postinstall nowait skipifsilent
 
 [UninstallRun]
-; Close Lull (your normal wallpaper comes back) and remove its autostart entry.
-Filename: "{app}\{#AppExe}"; Parameters: "--cleanup"; RunOnceId: "LullCleanup"; Flags: waituntilterminated
+; Close Stillframe (your normal wallpaper comes back) and remove its autostart entry.
+Filename: "{app}\{#AppExe}"; Parameters: "--cleanup"; RunOnceId: "StillframeCleanup"; Flags: waituntilterminated
 
 [UninstallDelete]
-Type: filesandordirs; Name: "{localappdata}\Lull"
+Type: filesandordirs; Name: "{localappdata}\Stillframe"
 
 [Code]
-// Close a running Lull the normal way before replacing its files.
+// Close a running Stillframe the normal way before replacing its files.
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ResultCode: Integer;

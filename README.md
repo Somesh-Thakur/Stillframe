@@ -1,70 +1,60 @@
-# Lull
+# Stillframe
 
-**A live video wallpaper for Windows 11 that steps aside when you play.**
+**Your desktop, alive. Still the moment you play.**
 
-Lull plays any video as your desktop wallpaper. When a game or other fullscreen app opens, Lull unloads the video completely: decoding stops, GPU memory is released, and Lull uses no CPU or GPU until you're back on the desktop.
+Stillframe is a live video wallpaper for Windows 11 that is built for gamers. Each screen plays its own video. When a game goes fullscreen, Stillframe unloads the video completely, so there's no decoding, no GPU memory in use and no CPU or GPU work until you're back on the desktop.
 
-## Measured on a laptop (1080p, 30 fps video)
+*(Stillframe was briefly called Lull. It takes over a Lull video and settings automatically.)*
+
+## Features
+
+- **One video per screen.** Click a screen in the map to give it its own video, or apply one video to every screen.
+- **Game mode.** A fullscreen game, whether exclusive or borderless, frees every screen. You can switch this to free only the screen the game is on.
+- **Smart pausing.** A screen pauses when a maximized window covers it. You can also pause everything on battery or battery saver, and Stillframe always pauses when the PC is locked or the screen is off.
+- **Fill or Whole.** *Fill* crops the video to fill the screen. *Whole* shows the entire video with black bars.
+- **FPS cap.** Choose 15, 24, 30 or 60. The default is 30, which halves the work for 60 fps videos.
+- **Sound.** Off by default. When on, it plays from the main screen only.
+- **Start with Windows**, **Open with → Stillframe** for video files, and a tray icon.
+
+## Measured cost (laptop, 1080p 30 fps video, one screen)
 
 | What's happening | CPU (one core) | GPU | Memory |
 |---|---|---|---|
 | Wallpaper playing | ~6–8 % | ~15 % (hardware video decoder) | ~95 MB |
-| Maximized window covering the desktop | **0 %** | **0 %** | paused |
+| Maximized window covering it | **0 %** | **0 %** | paused |
 | Fullscreen game | **0 %** | **0 %** | **~50 MB**, decoder and GPU memory released |
 
-## How it stays light
+Each additional screen that is playing adds its own decoding work.
 
-- **Hardware decoding.** Video is decoded on the GPU through Windows Media Foundation, and each frame is copied GPU-to-GPU onto the screen. Lull includes no browser engine or video player.
-- **30 fps cap by default.** A wallpaper doesn't need more, and the cap halves the work for 60 fps videos. You can change it in the settings file.
-- **Nothing runs while paused.** The render thread blocks completely. While a game is running, Lull wakes only when you switch windows.
-- **Polite to games.** Lull runs at below-normal priority in Windows *Efficiency mode*.
-- **Pauses automatically.** Lull pauses when a maximized window covers the desktop, when you're on battery or battery saver (optional), when the PC is locked, and when the screen is off.
-- **Explorer is left alone.** Lull only places a window behind your desktop icons and never loads anything into Explorer.
+## Safety
+
+- **No elevation.** Stillframe installs for your user only and never asks for admin rights.
+- **No network access.** Stillframe makes no internet connections and contains no telemetry.
+- **Explorer is left alone.** Stillframe never loads code into Explorer or any other process. It only places windows behind your desktop icons.
+- **Hardened build.** The exe is built with Control Flow Guard, CET shadow-stack compatibility, ASLR (high entropy), DEP, `/sdl` and `/GS` checks. Microsoft's static analyzer (`/analyze`) reports no warnings in Stillframe's code.
+- **Scanned.** Microsoft Defender scanned the release files before publishing.
+
+### About the SmartScreen warning
+
+The installer isn't code-signed yet, so Windows SmartScreen shows "Windows protected your PC" the first time. Click **More info → Run anyway**. The warning goes away when the app is either:
+
+- **Code-signed**, for example with Azure Trusted Signing (about $10/month) or an OV certificate. The warning then fades as downloads build reputation.
+- **Published on the Microsoft Store.** Store apps install with no warning at all.
+
+You can also send any release file to Microsoft for a free malware review at <https://www.microsoft.com/wdsi/filesubmission>.
 
 ## Install
 
-Download `Lull-Setup.exe` from [Releases](../../releases) and run it. Lull installs for your user only and doesn't need admin rights. The first time it runs, it asks you to choose a video.
+Download `Stillframe-Setup.exe` from [Releases](../../releases) and run it. The Stillframe window opens so you can choose a video for each screen.
 
-To remove Lull, go to *Settings → Apps → Installed apps → Lull → Uninstall*. Your normal wallpaper comes back.
-
-## Use
-
-Click the moon icon in the tray to:
-
-- **Choose video...** Any MP4 (H.264/H.265), MOV or WMV works. MKV and WebM work if Windows has the codecs.
-- **Pause**
-- **Sound** (off by default)
-- **Pause on battery**
-- **Start with Windows**
-
-You can also run `Lull.exe "C:\path\to\video.mp4"`, or right-click a video and choose *Open with → Lull*.
-
-Settings are stored in `%LOCALAPPDATA%\Lull\Lull.ini`:
-
-```ini
-video = C:\Videos\rain.mp4
-sound = false
-pause_on_battery = true
-paused = false
-# Highest frame rate Lull will draw (5-60)
-max_fps = 30
-```
-
-## Limits (v1)
-
-- The video plays on the **main monitor** only.
-- Videos only: no web pages or interactive scenes.
+To remove Stillframe, go to *Settings → Apps → Installed apps → Stillframe → Uninstall*. Your normal wallpaper comes back.
 
 ## Build from source
 
 You need Visual Studio 2022 or newer with the C++ desktop workload. Run:
 
 ```
-build.bat
-```
-
-To build the installer, install [Inno Setup 6](https://jrsoftware.org/isinfo.php) and run:
-
-```
-"C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\Lull.iss
+build.bat            REM build Stillframe.exe
+build.bat analyze    REM build and run Microsoft's static code analysis
+"C:\Program Files (x86)\Inno Setup 6\ISCC.exe" installer\Stillframe.iss
 ```

@@ -1,11 +1,11 @@
 @echo off
 setlocal
+REM Stillframe build script.  "build.bat analyze" also runs Microsoft's static code analysis.
 echo ============================================
-echo   Lull - Native C++ Build Script
+echo   Stillframe - Native C++ Build Script
 echo ============================================
 
-REM Close a running Lull so the .exe can be replaced
-if exist Lull.exe Lull.exe --exit
+if exist Stillframe.exe Stillframe.exe --exit
 
 set "VCVARS="
 for %%P in (
@@ -24,15 +24,23 @@ exit /b 1
 :found
 call "%VCVARS%" >nul
 
-if exist Lull.rc (
-    rc /nologo /fo Lull.res Lull.rc
-    if errorlevel 1 exit /b 1
-)
-cl /nologo /O2 /MT /EHsc /W3 /utf-8 /DUNICODE /D_UNICODE Lull.cpp Lull.res /Fe:Lull.exe /link /SUBSYSTEM:WINDOWS
+REM Security hardening:
+REM   /sdl        extra compile-time and run-time security checks
+REM   /GS         stack buffer overrun detection
+REM   /guard:cf   Control Flow Guard
+REM   /CETCOMPAT  Intel CET shadow stack compatible
+REM   /DYNAMICBASE /HIGHENTROPYVA /NXCOMPAT  ASLR + DEP
+set "CFLAGS=/nologo /O2 /MT /EHsc /W4 /WX- /sdl /GS /guard:cf /utf-8 /DUNICODE /D_UNICODE"
+set "LFLAGS=/SUBSYSTEM:WINDOWS /GUARD:CF /CETCOMPAT /DYNAMICBASE /HIGHENTROPYVA /NXCOMPAT"
+if /I "%~1"=="analyze" set "CFLAGS=%CFLAGS% /analyze /analyze:external-"
+
+rc /nologo /fo Stillframe.res Stillframe.rc
+if errorlevel 1 exit /b 1
+cl %CFLAGS% Stillframe.cpp Stillframe.res /Fe:Stillframe.exe /link %LFLAGS%
 if errorlevel 1 (
-    echo FAILED compiling Lull.exe!
+    echo FAILED compiling Stillframe.exe!
     exit /b 1
 )
-del /q *.obj 2>nul
+del /q *.obj *.res *.nativecodeanalysis.xml 2>nul
 echo   BUILD SUCCESSFUL!
 endlocal
