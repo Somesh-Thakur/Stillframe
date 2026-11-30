@@ -41,6 +41,18 @@ if errorlevel 1 (
     echo FAILED compiling Stillframe.exe!
     exit /b 1
 )
+REM Web wallpaper host (needs the WebView2 SDK; the app build restores it from NuGet)
+set "WV2="
+for /d %%V in ("%USERPROFILE%\.nuget\packages\microsoft.web.webview2\*") do set "WV2=%%V\build\native"
+if not defined WV2 (
+    echo WARNING: WebView2 SDK not found - skipping StillframeWeb.exe. Build app\ once to restore it.
+) else (
+    cl %CFLAGS% /I"%WV2%\include" StillframeWeb.cpp Stillframe.res /Fe:StillframeWeb.exe /link %LFLAGS% /LIBPATH:"%WV2%\x64"
+    if errorlevel 1 (
+        echo FAILED compiling StillframeWeb.exe!
+        exit /b 1
+    )
+)
 del /q *.obj *.res *.nativecodeanalysis.xml 2>nul
 echo   BUILD SUCCESSFUL!
 endlocal

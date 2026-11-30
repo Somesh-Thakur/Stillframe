@@ -35,6 +35,7 @@
 #include <vector>
 #include <stdio.h>
 #include <time.h>
+#include "SceneEngine.h"
 
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
@@ -73,7 +74,7 @@ static const wchar_t* RUN_KEY     = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersi
 static const wchar_t* SPAN_ID     = L"__span__";
 
 enum class PlayState { Unloaded, Paused, Playing };
-enum class Kind { None, Video, Image, Gif };
+enum class Kind { None, Video, Image, Gif, Scene, Web };
 
 template <typename T> static void SafeRelease(T*& p) { if (p) { p->Release(); p = nullptr; } }
 
@@ -124,6 +125,9 @@ static Kind KindFromPath(const std::wstring& path)
 {
     size_t dot = path.find_last_of(L'.');
     std::wstring ext = dot == std::wstring::npos ? L"" : Lower(path.substr(dot));
+    if (path.rfind(L"http://", 0) == 0 || path.rfind(L"https://", 0) == 0) return Kind::Web;
+    if (ext == L".html" || ext == L".htm") return Kind::Web;
+    if (ext == L".hlsl" || ext == L".sfscene") return Kind::Scene;
     if (ext == L".gif") return Kind::Gif;
     if (ext == L".jpg" || ext == L".jpeg" || ext == L".png" || ext == L".bmp" || ext == L".webp" || ext == L".jxr" || ext == L".tif" || ext == L".tiff")
         return Kind::Image;
@@ -139,6 +143,7 @@ struct Wallpaper
     Kind   kind = Kind::Video;
     bool   fill = true;            // false = show whole picture with bars
     double speed = 1.0, volume = 0.5, brightness = 1.0, saturation = 1.0;
+    std::map<std::wstring, std::wstring> extra;   // scene settings ("param.<name>")
 };
 
 struct Playlist
@@ -225,7 +230,9 @@ static void LoadConfig()
             w.path = Get(kv, L"path");
             w.title = Get(kv, L"title");
             std::wstring t = Lower(Get(kv, L"type"));
-            w.kind = t == L"image" ? Kind::Image : t == L"gif" ? Kind::Gif : t == L"video" ? Kind::Video : KindFromPath(w.path);
+            w.kind = t == L"image" ? Kind::Image : t == L"gif" ? Kind::Gif : t == L"video" ? Kind::Video :
+                     t == L"scene" ? Kind::Scene : t == L"web" ? Kind::Web : KindFromPath(w.path);
+            for (auto& [k, v] : kv) if (k.rfind(L"param.", 0) == 0) w.extra[k] = v;
             w.fill = Lower(Get(kv, L"fit")) != L"fit";
             w.speed = ParseNum(Get(kv, L"speed"), 1.0, 0.25, 4.0);
             w.volume = ParseNum(Get(kv, L"volume"), 0.5, 0.0, 1.0);
@@ -358,6 +365,18 @@ struct Screen
 
     std::vector<GifFrame> gif;
     size_t     gifIndex = 0;
+
+    // Scene
+    ID3D11PixelShader* scenePS = nullptr;
+    scene::Meta        sceneMeta;
+    float              sceneParams[8][4] = {};
+    double             sceneTime = 0;      // advances only while playing (so pausing freezes it)
+    ULONGLONG          sceneLastTick = 0;
+    float              sceneFrame = 0;
+
+    // Web (separate StillframeWeb.exe host)
+    HANDLE             webProc = nullptr;
+    HWND               webWnd = nullptr;
     ULONGLONG  gifNextTick = 0;
 
     ULONGLONG    pausedSince = 0;     // when this screen last stopped animating
@@ -393,6 +412,9 @@ static ID3D11PixelShader*    g_ps = nullptr;
 static ID3D11Buffer*         g_cb = nullptr;
 static ID3D11SamplerState*   g_sampler = nullptr;
 static IWICImagingFactory*   g_wic = nullptr;
+static ID3D11Buffer*         g_sceneCB = nullptr;
+static scene::Listener       g_listener;
+static UINT                  g_wmWebPause = 0, g_wmWebMute = 0;
 
 static HANDLE g_renderThread = nullptr, g_renderWake = nullptr, g_renderStop = nullptr;
 
@@ -559,6 +581,7 @@ static bool EnsureD3D()
 
 static void ReleaseD3D()
 {
+    SafeRelease(g_sceneCB);
     SafeRelease(g_dxgiMgr); SafeRelease(g_sampler); SafeRelease(g_cb); SafeRelease(g_ps); SafeRelease(g_vs);
     SafeRelease(g_ctx); SafeRelease(g_d3d);
 }
@@ -654,6 +677,12 @@ static void DrawSourceAndPresent(Screen& s)
     rtv->Release();
     back->Release();
     s.swap->Present(0, 0);
+}
+
+static void ResetVertexParams()
+{
+    ShaderParams p = { { 0, 0, 1, 1 }, 1, 1, { 0, 0 } };
+    g_ctx->UpdateSubresource(g_cb, 0, nullptr, &p, 0, 0);
 }
 
 static bool NeedsColorPass(const Wallpaper& w) { return std::abs(w.brightness - 1.0) > 0.01 || std::abs(w.saturation - 1.0) > 0.01; }
@@ -849,6 +878,16 @@ static void UnloadContent(Screen& s)
     }
     SafeRelease(s.srcSrv);
     SafeRelease(s.srcTex);
+    SafeRelease(s.scenePS);
+    if (s.webProc)
+    {
+        // The web host is its own process: ending it gives back everything it used.
+        TerminateProcess(s.webProc, 0);
+        WaitForSingleObject(s.webProc, 2000);
+        CloseHandle(s.webProc);
+        s.webProc = nullptr;
+        s.webWnd = nullptr;
+    }
     if (g_ctx) g_ctx->OMSetRenderTargets(0, nullptr, nullptr);
     SafeRelease(s.swap);
     s.gif.clear();
@@ -865,6 +904,92 @@ static void DestroyScreenWindow(Screen& s)
 {
     UnloadContent(s);
     if (s.wnd) { DestroyWindow(s.wnd); s.wnd = nullptr; }
+}
+
+// Web wallpapers run in StillframeWeb.exe (WebView2), a child of the screen window.
+static bool LaunchWebHost(Screen& s, const Wallpaper& w)
+{
+    wchar_t dir[MAX_PATH] = {};
+    wcscpy_s(dir, g_exePath);
+    if (wchar_t* sl = wcsrchr(dir, L'\\')) *sl = 0;
+    std::wstring host = std::wstring(dir) + L"\\StillframeWeb.exe";
+    if (!FileExists(host)) return false;
+    std::wstring url = w.path;
+    if (url.rfind(L"http", 0) != 0)
+    {
+        // Local page -> file:/// URL
+        std::wstring u = L"file:///";
+        for (wchar_t c : w.path) u += (c == L'\\') ? L'/' : c;
+        url = u;
+    }
+    bool muted = !(g_cfg.sound && (s.primary || &s == g_span.get()));
+    std::wstring cmd = L"\"" + host + L"\" --parent " + std::to_wstring(reinterpret_cast<UINT_PTR>(s.wnd)) +
+                       L" --muted " + (muted ? L"1" : L"0") + L" --url \"" + url + L"\"";
+    STARTUPINFOW si = { sizeof(si) };
+    PROCESS_INFORMATION pi = {};
+    std::vector<wchar_t> buf(cmd.begin(), cmd.end());
+    buf.push_back(0);
+    if (!CreateProcessW(host.c_str(), buf.data(), nullptr, nullptr, FALSE, BELOW_NORMAL_PRIORITY_CLASS, nullptr, dir, &si, &pi))
+        return false;
+    CloseHandle(pi.hThread);
+    s.webProc = pi.hProcess;
+    // The host makes its window a child of ours; find it (it reports in within a second).
+    for (int i = 0; i < 40 && !s.webWnd; ++i)
+    {
+        s.webWnd = FindWindowExW(s.wnd, nullptr, L"StillframeWebHost", nullptr);
+        if (!s.webWnd) Sleep(50);
+    }
+    return true;
+}
+
+static void DrawScene(Screen& s, bool advance)
+{
+    if (!s.swap || !s.scenePS || !g_sceneCB) return;
+    ULONGLONG now = GetTickCount64();
+    if (advance && s.sceneLastTick) s.sceneTime += (now - s.sceneLastTick) / 1000.0 * s.wall.speed;
+    s.sceneLastTick = advance ? now : 0;
+    s.sceneFrame += 1;
+
+    ID3D11Texture2D* back = nullptr;
+    if (FAILED(s.swap->GetBuffer(0, IID_PPV_ARGS(&back)))) return;
+    D3D11_TEXTURE2D_DESC bd;
+    back->GetDesc(&bd);
+    ID3D11RenderTargetView* rtv = nullptr;
+    if (FAILED(g_d3d->CreateRenderTargetView(back, nullptr, &rtv))) { back->Release(); return; }
+
+    scene::Constants c = {};
+    c.resolution[0] = static_cast<float>(bd.Width);
+    c.resolution[1] = static_cast<float>(bd.Height);
+    c.time = static_cast<float>(s.sceneTime);
+    c.frame = s.sceneFrame;
+    if (s.sceneMeta.mouse)
+    {
+        POINT pt; GetCursorPos(&pt);
+        float w = static_cast<float>(s.rc.right - s.rc.left), h = static_cast<float>(s.rc.bottom - s.rc.top);
+        c.mouse[0] = (pt.x - s.rc.left) / std::max(1.f, w);
+        c.mouse[1] = 1.f - (pt.y - s.rc.top) / std::max(1.f, h);
+        c.mouse[2] = PtInRect(&s.rc, pt) ? 1.f : 0.f;
+    }
+    if (s.sceneMeta.audio) g_listener.Read(c.audio, c.bass, c.level);
+    memcpy(c.params, s.sceneParams, sizeof(c.params));
+    c.brightness = static_cast<float>(s.wall.brightness);
+    c.saturation = static_cast<float>(s.wall.saturation);
+    g_ctx->UpdateSubresource(g_sceneCB, 0, nullptr, &c, 0, 0);
+
+    D3D11_VIEWPORT vp = { 0, 0, c.resolution[0], c.resolution[1], 0, 1 };
+    g_ctx->OMSetRenderTargets(1, &rtv, nullptr);
+    g_ctx->RSSetViewports(1, &vp);
+    g_ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    g_ctx->IASetInputLayout(nullptr);
+    g_ctx->VSSetShader(g_vs, nullptr, 0);
+    g_ctx->VSSetConstantBuffers(0, 1, &g_cb);
+    g_ctx->PSSetShader(s.scenePS, nullptr, 0);
+    g_ctx->PSSetConstantBuffers(0, 1, &g_sceneCB);
+    g_ctx->Draw(3, 0);
+    g_ctx->OMSetRenderTargets(0, nullptr, nullptr);
+    rtv->Release();
+    back->Release();
+    s.swap->Present(0, 0);
 }
 
 static bool LoadContent(Screen& s, const Wallpaper& w)
@@ -884,6 +1009,33 @@ static bool LoadContent(Screen& s, const Wallpaper& w)
     if (w.kind == Kind::Video)
     {
         ok = OpenVideo(s);
+    }
+    else if (w.kind == Kind::Scene)
+    {
+        std::wstring err;
+        EnterCriticalSection(&g_lock);
+        ok = scene::Compile(g_d3d, w.path, s.sceneMeta, &s.scenePS, err);
+        if (ok && !g_sceneCB)
+        {
+            D3D11_BUFFER_DESC bd = { sizeof(scene::Constants), D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0 };
+            ok = SUCCEEDED(g_d3d->CreateBuffer(&bd, nullptr, &g_sceneCB));
+        }
+        if (ok)
+        {
+            scene::FillParams(s.sceneMeta, w.extra, s.sceneParams);
+            s.sceneLastTick = 0;
+            InterlockedExchange(&s.needRedraw, 1);
+        }
+        LeaveCriticalSection(&g_lock);
+        if (!ok && !err.empty())
+        {
+            std::wstring msg = FileNameOf(w.path) + L": " + err;
+            ShowBalloon(L"Stillframe couldn't load that scene", msg.c_str());
+        }
+    }
+    else if (w.kind == Kind::Web)
+    {
+        ok = LaunchWebHost(s, w);
     }
     else if (w.kind == Kind::Image)
     {
@@ -919,6 +1071,7 @@ static void ApplyLiveSettings(Screen& s, const Wallpaper& w)
         s.engine->SetDefaultPlaybackRate(w.speed);
         s.engine->SetPlaybackRate(w.speed);
     }
+    if (s.kind == Kind::Scene) scene::FillParams(s.sceneMeta, w.extra, s.sceneParams);
     InterlockedExchange(&s.needRedraw, 1);
     LeaveCriticalSection(&g_lock);
 }
@@ -944,6 +1097,14 @@ static void RenderScreen(Screen& s)
         if (InterlockedExchange(&s.needRedraw, 0)) DrawSourceAndPresent(s);
         return;
     }
+    if (s.kind == Kind::Scene)
+    {
+        bool redraw = InterlockedExchange(&s.needRedraw, 0) != 0;
+        bool playing = s.state == PlayState::Playing;
+        if (playing || redraw) { ResetVertexParams(); DrawScene(s, playing); }
+        return;
+    }
+    if (s.kind == Kind::Web) return;   // drawn by the web host
     if (s.kind == Kind::Gif)
     {
         bool redraw = InterlockedExchange(&s.needRedraw, 0) != 0;
@@ -1006,7 +1167,7 @@ static DWORD WINAPI RenderThreadProc(LPVOID)
             {
                 if (s->state == PlayState::Unloaded) continue;
                 RenderScreen(*s);
-                animating |= s->state == PlayState::Playing && (s->kind == Kind::Video || (s->kind == Kind::Gif && s->gif.size() > 1));
+                animating |= s->state == PlayState::Playing && (s->kind == Kind::Video || s->kind == Kind::Scene || (s->kind == Kind::Gif && s->gif.size() > 1));
             }
         }
         int fps = g_cfg.maxFps;
@@ -1241,7 +1402,7 @@ static void Evaluate()
     std::vector<HMONITOR> covered;
     if (g_cfg.pauseWhenMaximized) covered = CoveredMonitors();
 
-    bool anyVisible = false, anyAnimating = false, anyLoaded = false, anyPlaylist = false, anyResting = false;
+    bool anyVisible = false, anyAnimating = false, anyLoaded = false, anyPlaylist = false, anyResting = false, anyAudio = false;
     for (Screen* sp : ActiveScreens())
     {
         Screen& s = *sp;
@@ -1258,7 +1419,8 @@ static void Evaluate()
         bool gameHere = fsMon && (g_cfg.freeAllScreens || isSpan || fsMon == s.mon);
 
         PlayState want = PlayState::Playing;
-        if (!w || s.failed || !FileExists(w->path)) want = PlayState::Unloaded;
+        if (!w || s.failed || (w->kind != Kind::Web && !FileExists(w->path)) ||
+            (w->kind == Kind::Web && w->path.rfind(L"http", 0) != 0 && !FileExists(w->path))) want = PlayState::Unloaded;
         else if (gameHere || ruleUnload)             want = PlayState::Unloaded;   // free everything for the game
         else if (globalPause || thisCovered)         want = PlayState::Paused;
 
@@ -1281,7 +1443,7 @@ static void Evaluate()
                 if (!LoadContent(s, *w)) want = PlayState::Unloaded;
             }
             else if (s.wall.speed != w->speed || s.wall.volume != w->volume || s.wall.brightness != w->brightness ||
-                     s.wall.saturation != w->saturation || s.wall.fill != w->fill)
+                     s.wall.saturation != w->saturation || s.wall.fill != w->fill || s.wall.extra != w->extra)
             {
                 ApplyLiveSettings(s, *w);
             }
@@ -1300,13 +1462,21 @@ static void Evaluate()
             s.engine->SetMuted(!(g_cfg.sound && (s.primary || isSpan)));
             if (want == PlayState::Playing) s.engine->Play(); else s.engine->Pause();
         }
+        if (s.webWnd)
+        {
+            PostMessageW(s.webWnd, g_wmWebPause, want == PlayState::Playing ? 0 : 1, 0);
+            PostMessageW(s.webWnd, g_wmWebMute, (g_cfg.sound && (s.primary || isSpan)) ? 0 : 1, 0);
+        }
+        if (want == PlayState::Playing && s.kind == Kind::Scene && s.sceneMeta.audio) anyAudio = true;
         EnterCriticalSection(&g_lock);
         s.state = want;
         LeaveCriticalSection(&g_lock);
         anyLoaded = anyVisible = true;
-        anyAnimating |= want == PlayState::Playing && (s.kind == Kind::Video || s.kind == Kind::Gif);
+        anyAnimating |= want == PlayState::Playing && (s.kind == Kind::Video || s.kind == Kind::Gif || s.kind == Kind::Scene || s.kind == Kind::Web);
     }
 
+    // Listen to the PC's sound only while a music-reactive scene is actually playing.
+    if (anyAudio) g_listener.Start(); else if (g_listener.Running()) g_listener.Stop();
     if (anyLoaded) { StartRenderThread(); WakeRenderer(); }
     if (!anyLoaded && g_d3d)
     {
@@ -1381,7 +1551,7 @@ static void SampleCost()
 
     // Attribute the cost to what's playing (shared evenly when several screens animate).
     std::vector<std::wstring> playing;
-    for (Screen* s : ActiveScreens()) if (s->state == PlayState::Playing && (s->kind == Kind::Video || s->kind == Kind::Gif)) playing.push_back(s->wallId);
+    for (Screen* s : ActiveScreens()) if (s->state == PlayState::Playing && s->kind != Kind::Image && s->kind != Kind::None) playing.push_back(s->wallId);
     if (!playing.empty())
     {
         for (auto& id : playing)
@@ -1665,8 +1835,79 @@ static void BeNiceToGames()
     SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &pt, sizeof(pt));
 }
 
+// "Stillframe.exe --snapshot <scene> <out.png> [width height seconds]": render one frame of a
+// scene to a PNG. Used to make library thumbnails; audio scenes get a made-up beat.
+static int Snapshot()
+{
+    int argc = 0;
+    LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (!argv || argc < 4) return 2;
+    std::wstring src = argv[2], out = argv[3];
+    UINT w = argc > 5 ? _wtoi(argv[4]) : 640, h = argc > 5 ? _wtoi(argv[5]) : 360;
+    double t = argc > 6 ? _wtof(argv[6]) : 4.0;
+    LocalFree(argv);
+    if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 3;
+    InitializeCriticalSection(&g_lock);
+    if (!EnsureD3D() || FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&g_wic)))) return 4;
+    scene::Meta meta; ID3D11PixelShader* ps = nullptr; std::wstring err;
+    if (!scene::Compile(g_d3d, src, meta, &ps, err)) { fwprintf(stderr, L"%s\n", err.c_str()); return 5; }
+    D3D11_BUFFER_DESC cbd = { sizeof(scene::Constants), D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0 };
+    D3D11_TEXTURE2D_DESC td = {};
+    td.Width = w; td.Height = h; td.MipLevels = 1; td.ArraySize = 1; td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    td.SampleDesc.Count = 1; td.Usage = D3D11_USAGE_DEFAULT; td.BindFlags = D3D11_BIND_RENDER_TARGET;
+    ID3D11Texture2D* rt = nullptr; ID3D11Texture2D* staging = nullptr; ID3D11RenderTargetView* rtv = nullptr;
+    if (FAILED(g_d3d->CreateBuffer(&cbd, nullptr, &g_sceneCB)) || FAILED(g_d3d->CreateTexture2D(&td, nullptr, &rt)) ||
+        FAILED(g_d3d->CreateRenderTargetView(rt, nullptr, &rtv))) return 6;
+    td.Usage = D3D11_USAGE_STAGING; td.BindFlags = 0; td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    if (FAILED(g_d3d->CreateTexture2D(&td, nullptr, &staging))) return 6;
+
+    scene::Constants c = {};
+    c.resolution[0] = static_cast<float>(w); c.resolution[1] = static_cast<float>(h);
+    c.time = static_cast<float>(t); c.frame = static_cast<float>(t * 30);
+    c.mouse[0] = 0.62f; c.mouse[1] = 0.55f; c.mouse[2] = 1;
+    for (int i = 0; i < 16; ++i) c.audio[i] = 0.75f * std::exp(-i / 7.f) * (0.7f + 0.3f * std::sin(i * 1.7f));
+    c.bass = 0.7f; c.level = 0.45f;
+    std::map<std::wstring, std::wstring> none;
+    scene::FillParams(meta, none, c.params);
+    c.brightness = 1; c.saturation = 1;
+    g_ctx->UpdateSubresource(g_sceneCB, 0, nullptr, &c, 0, 0);
+    ResetVertexParams();
+    D3D11_VIEWPORT vp = { 0, 0, static_cast<float>(w), static_cast<float>(h), 0, 1 };
+    g_ctx->OMSetRenderTargets(1, &rtv, nullptr);
+    g_ctx->RSSetViewports(1, &vp);
+    g_ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    g_ctx->VSSetShader(g_vs, nullptr, 0);
+    g_ctx->VSSetConstantBuffers(0, 1, &g_cb);
+    g_ctx->PSSetShader(ps, nullptr, 0);
+    g_ctx->PSSetConstantBuffers(0, 1, &g_sceneCB);
+    g_ctx->Draw(3, 0);
+    g_ctx->CopyResource(staging, rt);
+    D3D11_MAPPED_SUBRESOURCE map = {};
+    if (FAILED(g_ctx->Map(staging, 0, D3D11_MAP_READ, 0, &map))) return 7;
+    IWICBitmapEncoder* enc = nullptr; IWICStream* stream = nullptr; IWICBitmapFrameEncode* frame = nullptr;
+    WICPixelFormatGUID fmt = GUID_WICPixelFormat32bppBGRA;
+    bool ok = SUCCEEDED(g_wic->CreateStream(&stream)) && SUCCEEDED(stream->InitializeFromFilename(out.c_str(), GENERIC_WRITE)) &&
+              SUCCEEDED(g_wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, &enc)) && SUCCEEDED(enc->Initialize(stream, WICBitmapEncoderNoCache)) &&
+              SUCCEEDED(enc->CreateNewFrame(&frame, nullptr)) && SUCCEEDED(frame->Initialize(nullptr)) &&
+              SUCCEEDED(frame->SetSize(w, h)) && SUCCEEDED(frame->SetPixelFormat(&fmt));
+    if (ok)
+    {
+        std::vector<BYTE> px(static_cast<size_t>(w) * h * 4);
+        for (UINT y = 0; y < h; ++y) memcpy(&px[static_cast<size_t>(y) * w * 4], static_cast<BYTE*>(map.pData) + static_cast<size_t>(y) * map.RowPitch, w * 4);
+        ok = SUCCEEDED(frame->WritePixels(h, w * 4, static_cast<UINT>(px.size()), px.data())) && SUCCEEDED(frame->Commit()) && SUCCEEDED(enc->Commit());
+    }
+    g_ctx->Unmap(staging, 0);
+    SafeRelease(frame); SafeRelease(enc); SafeRelease(stream);
+    SafeRelease(staging); SafeRelease(rtv); SafeRelease(rt); SafeRelease(ps);
+    ReleaseD3D();
+    SafeRelease(g_wic);
+    CoUninitialize();
+    return ok ? 0 : 8;
+}
+
 int WINAPI wWinMain(_In_ HINSTANCE hInst, _In_opt_ HINSTANCE, _In_ LPWSTR cmdLine, _In_ int)
 {
+    if (cmdLine && wcsstr(cmdLine, L"--snapshot")) return Snapshot();
     if (cmdLine && wcsstr(cmdLine, L"--exit")) return CloseWindowOfClass(MAIN_CLASS);
     if (cmdLine && wcsstr(cmdLine, L"--reload"))
     {
@@ -1747,6 +1988,8 @@ int WINAPI wWinMain(_In_ HINSTANCE hInst, _In_opt_ HINSTANCE, _In_ LPWSTR cmdLin
 
     g_wmTaskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
     g_wmReload = RegisterWindowMessageW(L"Stillframe.Reload");
+    g_wmWebPause = RegisterWindowMessageW(L"Stillframe.WebPause");
+    g_wmWebMute = RegisterWindowMessageW(L"Stillframe.WebMute");
     g_iconSmall = static_cast<HICON>(LoadImageW(hInst, MAKEINTRESOURCEW(1), IMAGE_ICON,
         GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0));
 
@@ -1781,6 +2024,7 @@ int WINAPI wWinMain(_In_ HINSTANCE hInst, _In_opt_ HINSTANCE, _In_ LPWSTR cmdLin
         DispatchMessageW(&msg);
     }
 
+    g_listener.Stop();
     StopRenderThread();
     EnterCriticalSection(&g_lock);
     ReleaseD3D();

@@ -18,3 +18,5 @@ app/bin/
 app/obj/
 *.user
 *.ini.tmp
+
+StillframeWeb.exe
