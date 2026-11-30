@@ -27,13 +27,20 @@
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="260" />
                     <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <TextBlock Text="Library" Style="{StaticResource TitleTextBlockStyle}" VerticalAlignment="Center" />
                 <TextBlock x:Name="CountText" Grid.Column="1" Style="{StaticResource BodyTextBlockStyle}"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="4,6,0,0" />
                 <AutoSuggestBox x:Name="Search" Grid.Column="2" PlaceholderText="Search your wallpapers" QueryIcon="Find"
                                 TextChanged="Search_TextChanged" VerticalAlignment="Center" />
-                <Button Grid.Column="3" Style="{StaticResource AccentButtonStyle}" Click="Import_Click" VerticalAlignment="Center">
+                <Button Grid.Column="3" Click="AddWeb_Click" VerticalAlignment="Center" ToolTipService.ToolTip="Use a web page as a wallpaper">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <FontIcon Glyph="&#xE774;" FontSize="14" />
+                        <TextBlock Text="Web page" />
+                    </StackPanel>
+                </Button>
+                <Button Grid.Column="4" Style="{StaticResource AccentButtonStyle}" Click="Import_Click" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <FontIcon Glyph="&#xE710;" FontSize="14" />
                         <TextBlock Text="Import" />
@@ -46,6 +53,8 @@
                 <SelectorBarItem Text="Videos" Tag="video" />
                 <SelectorBarItem Text="Images" Tag="image" />
                 <SelectorBarItem Text="GIFs" Tag="gif" />
+                <SelectorBarItem Text="Scenes" Tag="scene" />
+                <SelectorBarItem Text="Web" Tag="web" />
                 <SelectorBarItem Text="Favorites" Tag="fav" />
             </SelectorBar>
 
@@ -100,6 +109,15 @@
             </StackPanel>
         </Grid>
 
+        <ContentDialog x:Name="WebDialog" Title="Use a web page as a wallpaper" PrimaryButtonText="Add" CloseButtonText="Cancel" DefaultButton="Primary">
+            <StackPanel Spacing="10" Width="440">
+                <TextBox x:Name="WebUrl" Header="Web address" PlaceholderText="https://example.com/my-wallpaper" />
+                <HyperlinkButton Content="Or choose a page on this PC (.html)" Padding="0" Click="BrowseHtml_Click" />
+                <TextBlock Style="{StaticResource RowHint}"
+                           Text="Web wallpapers run in Microsoft Edge's engine. They use more memory than videos or scenes (around 100 MB), and Stillframe closes them completely while you game." />
+            </StackPanel>
+        </ContentDialog>
+
         <!-- ============ Details pane ============ -->
         <Border Grid.Column="1" Background="{ThemeResource LayerFillColorDefaultBrush}"
                 BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1,0,0,0">
@@ -118,7 +136,8 @@
                         <TextBox x:Name="TitleBox" FontSize="18" FontWeight="SemiBold" BorderThickness="0" Background="Transparent"
                                  Padding="0,4" LostFocus="TitleBox_LostFocus" KeyDown="TitleBox_KeyDown" />
                         <TextBlock x:Name="DetailsText" Margin="0,-10,0,0" Style="{StaticResource CaptionTextBlockStyle}"
-                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                        <HyperlinkButton x:Name="CreditLink" Margin="0,-12,0,0" Padding="0" FontSize="12" Visibility="Collapsed" />
 
                         <!-- Cost meter -->
                         <Grid Style="{StaticResource SettingRow}" MinHeight="0" RowSpacing="8" ColumnSpacing="10">
@@ -146,8 +165,12 @@
                         </Grid>
                         <TextBlock x:Name="CostHint" Margin="0,-6,0,0" Style="{StaticResource RowHint}" />
 
+                        <!-- Scene settings (built from the scene's @param list) -->
+                        <TextBlock x:Name="SceneHeader" Text="Scene settings" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,6,0,-4" />
+                        <StackPanel x:Name="SceneParams" Spacing="10" />
+
                         <!-- Look and playback -->
-                        <TextBlock Text="Look and playback" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,6,0,-4" />
+                        <TextBlock x:Name="LookHeader" Text="Look and playback" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,6,0,-4" />
                         <Grid ColumnSpacing="12" RowSpacing="10">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="90" />
@@ -160,7 +183,7 @@
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
-                            <TextBlock Text="Fit" VerticalAlignment="Center" />
+                            <TextBlock x:Name="FitLabel" Text="Fit" VerticalAlignment="Center" />
                             <ComboBox x:Name="FitBox" AutomationProperties.Name="Fit" Grid.Column="1" HorizontalAlignment="Stretch" SelectionChanged="Setting_Changed">
                                 <ComboBoxItem Content="Fill the screen" />
                                 <ComboBoxItem Content="Show the whole picture" />
@@ -171,14 +194,14 @@
                             <TextBlock x:Name="VolumeLabel" Grid.Row="2" Text="Volume" VerticalAlignment="Center" />
                             <Slider x:Name="VolumeSlider" AutomationProperties.Name="Volume" Grid.Row="2" Grid.Column="1" Minimum="0" Maximum="1" StepFrequency="0.05"
                                     ValueChanged="Slider_Changed" ThumbToolTipValueConverter="{x:Bind local:Fmt.Percent}" />
-                            <TextBlock Grid.Row="3" Text="Brightness" VerticalAlignment="Center" />
+                            <TextBlock x:Name="BrightnessLabel" Grid.Row="3" Text="Brightness" VerticalAlignment="Center" />
                             <Slider x:Name="BrightnessSlider" AutomationProperties.Name="Brightness" Grid.Row="3" Grid.Column="1" Minimum="0.2" Maximum="1.6" StepFrequency="0.05"
                                     ValueChanged="Slider_Changed" ThumbToolTipValueConverter="{x:Bind local:Fmt.Percent}" />
-                            <TextBlock Grid.Row="4" Text="Saturation" VerticalAlignment="Center" />
+                            <TextBlock x:Name="SaturationLabel" Grid.Row="4" Text="Saturation" VerticalAlignment="Center" />
                             <Slider x:Name="SaturationSlider" AutomationProperties.Name="Saturation" Grid.Row="4" Grid.Column="1" Minimum="0" Maximum="2" StepFrequency="0.05"
                                     ValueChanged="Slider_Changed" ThumbToolTipValueConverter="{x:Bind local:Fmt.Percent}" />
                         </Grid>
-                        <HyperlinkButton Content="Reset to original" Padding="0" Click="Reset_Click" />
+                        <HyperlinkButton x:Name="ResetLink" Content="Reset to original" Padding="0" Click="Reset_Click" />
 
                         <!-- Apply -->
                         <TextBlock Text="Set as wallpaper" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,6,0,-4" />

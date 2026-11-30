@@ -2,7 +2,7 @@
 
 **Your desktop, alive. Still the moment you play.**
 
-Stillframe is a live wallpaper app for Windows 11, built for people who game. It plays videos, images and animated GIFs behind your desktop icons on every screen. The moment a game goes fullscreen, it unloads them completely, so the game gets your whole GPU.
+Stillframe is a live wallpaper app for Windows 11, built for people who game. It plays videos, images, animated GIFs, animated **scenes** and **web pages** behind your desktop icons on every screen. The moment a game goes fullscreen, it unloads them completely, so the game gets your whole GPU.
 
 ## Features
 
@@ -10,6 +10,13 @@ Stillframe is a live wallpaper app for Windows 11, built for people who game. It
 - Import videos (MP4, MOV, WMV, MKV, WebM), images (JPG, PNG, WebP and more) and animated GIFs. Click **Import** or drag files onto the window.
 - Every wallpaper has a real thumbnail and a live preview. You can search, filter by type, and mark favorites.
 - Each wallpaper has its own settings: **fit** (fill or show whole), **speed**, **volume**, **brightness** and **saturation**. Changes apply to your desktop as you drag the slider.
+
+**Discover**
+- **Scenes:** eight original animated scenes come built in: Aurora, Synthwave, Pulse ring, Warp, Fireflies, Lava lamp, Liquid and Dusk ocean. Each is a few kilobytes, runs on your GPU, and has its own colours and settings. Some **react to the music** playing on your PC, and some **follow your mouse**.
+- **Free HD videos from Pexels:** search thousands of videos and download them straight into your library, with the creator credited. This needs a free Pexels API key. The key is stored encrypted on your PC (Windows DPAPI) and only ever sent to Pexels.
+
+**Web wallpapers**
+- Use any web page or local `.html` file as a wallpaper. It runs in Microsoft Edge's engine (WebView2) in its own process. That process is suspended when paused and closed completely while you game.
 
 **Screens**
 - Put a different wallpaper on every screen, use one on **all screens**, or **stretch** one across all of them.
@@ -39,6 +46,7 @@ Stillframe is a live wallpaper app for Windows 11, built for people who game. It
 | Covered for 2+ minutes | 0 % | 0 % | **~8 MB** (unloaded) |
 | Fullscreen game | 0 % | 0 % | unloaded |
 | Image wallpaper | 0 % | 0 % | drawn once |
+| Scene playing (Pulse ring, 1080p) | ~2.5 % | ~0.3 % | ~50 MB |
 
 4K videos cost more to decode than 1080p ones. On a 1080p screen, a 1080p video looks the same and costs less.
 
@@ -54,7 +62,8 @@ They share `%LOCALAPPDATA%\Stillframe\Stillframe.ini`. The window edits it and t
 ## Safety
 
 - **No elevation:** it installs per user and never asks for admin rights.
-- **No network:** it makes no internet connections and has no telemetry.
+- **No network in the background:** the player never connects to the internet, and there's no telemetry. The app window goes online only when you browse **Pexels** videos, or when you use a web page from the internet as a wallpaper.
+- **Music listening stays local:** for music-reactive scenes, the player reads your PC's sound output (WASAPI loopback) only while such a scene is on screen. Audio is turned into 16 volume levels in memory and never recorded or sent anywhere.
 - **Never touches Explorer's code:** it doesn't inject into or load anything inside Explorer. It only places windows behind your icons.
 - **Hardened player build:** Control Flow Guard, CET shadow-stack compatibility, ASLR (high entropy), DEP, `/sdl` and `/GS`. Microsoft's static analyzer (`/analyze`) reports no warnings in its code.
 - **Scanned:** release files are scanned with Microsoft Defender before publishing.
@@ -82,8 +91,27 @@ make-dist.bat                                              REM player + app wind
 
 `build.bat analyze` builds only the player and runs Microsoft's static code analysis.
 
+## Make your own scene
+
+A scene is a small HLSL file that defines one function. Put it anywhere and drag it into Stillframe:
+
+```hlsl
+// @name   My scene
+// @desc   What it looks like
+// @audio                                  (optional: reacts to music)
+// @param  tint  color #7c6cff      "Colour"
+// @param  speed float 1.0 0.1 3.0  "Speed"
+
+float3 scene(float2 uv, float2 px)        // uv: 0..1, origin bottom-left
+{
+    float wave = 0.5 + 0.5 * sin(uv.x * 10 + iTime * P_speed);
+    return P_tint * wave * (0.6 + iBass);  // iBass, iLevel, audio(0..15), iMouse, iTime, iResolution
+}
+```
+
+Helpers you can use: `hash21`, `noise2`, `fbm` and `hsv2rgb`. Each setting appears in the app automatically as `P_<name>`.
+
 ## Roadmap
 
-- **Discover:** browse free, properly licensed wallpapers inside the app.
-- **Web and shader wallpapers**, plus wallpapers that react to music.
-- **Mouse-interactive wallpapers.**
+- Clicks and other mouse input for web wallpapers.
+- A community gallery for sharing scenes.

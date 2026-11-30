@@ -86,7 +86,7 @@ public abstract class Observable : INotifyPropertyChanged
 // ---------------------------------------------------------------------------
 // Models
 // ---------------------------------------------------------------------------
-public enum WallKind { Video, Image, Gif }
+public enum WallKind { Video, Image, Gif, Scene, Web }
 
 public sealed class Wallpaper : Observable
 {
@@ -97,6 +97,11 @@ public sealed class Wallpaper : Observable
     public int PixelWidth { get; set; }
     public int PixelHeight { get; set; }
     public double DurationSeconds { get; set; }
+    public Dictionary<string, string> Params { get; } = new(StringComparer.OrdinalIgnoreCase);   // scene settings
+    public string Credit { get; set; } = "";       // e.g. "Video by Jane Doe on Pexels"
+    public string CreditUrl { get; set; } = "";
+    SceneMeta? _meta;
+    public SceneMeta? Meta => Kind == WallKind.Scene ? (_meta ??= SceneMeta.Load(Path)) : null;
 
     string _title = "";
     public string Title { get => _title; set => Set(ref _title, value); }
@@ -122,9 +127,16 @@ public sealed class Wallpaper : Observable
     public string UsedOn { get => _usedOn; set { if (Set(ref _usedOn, value)) Raise(nameof(UsedOnVisible)); } }
     public Microsoft.UI.Xaml.Visibility UsedOnVisible => string.IsNullOrEmpty(UsedOn) ? Microsoft.UI.Xaml.Visibility.Collapsed : Microsoft.UI.Xaml.Visibility.Visible;
 
-    public string KindText => Kind switch { WallKind.Image => "Image", WallKind.Gif => "GIF", _ => "Video" };
+    public string KindText => Kind switch
+    {
+        WallKind.Image => "Image",
+        WallKind.Gif => "GIF",
+        WallKind.Web => "Web page",
+        WallKind.Scene => Meta is { Audio: true } ? "Scene · reacts to music" : Meta is { Mouse: true } ? "Scene · follows your mouse" : "Scene",
+        _ => "Video",
+    };
     public string FavoriteGlyph => Favorite ? "" : "";
-    public bool Missing => !File.Exists(Path);
+    public bool Missing => Kind == WallKind.Web ? !(Path.StartsWith("http", StringComparison.OrdinalIgnoreCase) || File.Exists(Path)) : !File.Exists(Path);
 
     public string Details
     {
@@ -303,7 +315,10 @@ public sealed class Store
                     PixelWidth = int.TryParse(s.Get("width"), out var pw) ? pw : 0,
                     PixelHeight = int.TryParse(s.Get("height"), out var ph) ? ph : 0,
                     DurationSeconds = Num(s.Get("duration"), 0),
+                    Credit = s.Get("credit"),
+                    CreditUrl = s.Get("credit_url"),
                 };
+                foreach (var kv in s.Values) if (kv.Key.StartsWith("param.", StringComparison.OrdinalIgnoreCase)) w.Params[kv.Key] = kv.Value;
                 Wallpapers.Add(w);
                 byId[w.Id] = w;
             }
@@ -449,6 +464,8 @@ public sealed class Store
             s.Values["added"] = w.Added.ToString();
             if (w.PixelWidth > 0) { s.Values["width"] = w.PixelWidth.ToString(); s.Values["height"] = w.PixelHeight.ToString(); }
             if (w.DurationSeconds > 0) s.Values["duration"] = N(w.DurationSeconds);
+            if (w.Credit.Length > 0) { s.Values["credit"] = w.Credit; s.Values["credit_url"] = w.CreditUrl; }
+            foreach (var kv in w.Params) s.Values[kv.Key] = kv.Value;
             list.Add(s);
         }
         foreach (var id in ScreenWallpaper.Keys.Union(ScreenPlaylist.Keys, StringComparer.OrdinalIgnoreCase))
@@ -517,10 +534,13 @@ public sealed class Store
     public static bool IsSupported(string path)
     {
         var ext = System.IO.Path.GetExtension(path).ToLowerInvariant();
-        return ext == ".gif" || VideoExt.Contains(ext) || ImageExt.Contains(ext);
+        return ext == ".gif" || ext == ".hlsl" || ext == ".html" || ext == ".htm" || VideoExt.Contains(ext) || ImageExt.Contains(ext);
     }
 
-    public Wallpaper Import(string path)
+    /// Built-in scenes ship next to the player in "scenes".
+    public string ScenesDir => System.IO.Path.Combine(System.IO.Path.GetDirectoryName(PlayerExe) ?? "", "scenes");
+
+    public Wallpaper Import(string path, string? title = null, string credit = "", string creditUrl = "")
     {
         var existing = Wallpapers.FirstOrDefault(w => w.Path.Equals(path, StringComparison.OrdinalIgnoreCase));
         if (existing != null) return existing;
@@ -529,11 +549,14 @@ public sealed class Store
             Id = "w" + Guid.NewGuid().ToString("N")[..8],
             Path = path,
             Kind = KindFrom("", path),
-            Title = System.IO.Path.GetFileNameWithoutExtension(path),
+            Title = title ?? System.IO.Path.GetFileNameWithoutExtension(path),
             Added = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+            Credit = credit,
+            CreditUrl = creditUrl,
         };
+        if (title == null && w.Kind == WallKind.Scene && w.Meta?.Name is { Length: > 0 } n) w.Title = n;
         Wallpapers.Insert(0, w);
-        _ = Thumbnails.LoadAsync(w, readProperties: true);
+        _ = Thumbnails.LoadAsync(w, readProperties: w.Kind is WallKind.Video or WallKind.Image or WallKind.Gif);
         return w;
     }
 
@@ -598,7 +621,12 @@ public sealed class Store
         if (type == "image") return WallKind.Image;
         if (type == "gif") return WallKind.Gif;
         if (type == "video") return WallKind.Video;
+        if (type == "scene") return WallKind.Scene;
+        if (type == "web") return WallKind.Web;
+        if (path.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || path.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) return WallKind.Web;
         var ext = System.IO.Path.GetExtension(path).ToLowerInvariant();
+        if (ext == ".hlsl") return WallKind.Scene;
+        if (ext == ".html" || ext == ".htm") return WallKind.Web;
         return ext == ".gif" ? WallKind.Gif : ImageExt.Contains(ext) ? WallKind.Image : WallKind.Video;
     }
 }
@@ -613,6 +641,13 @@ public static class Thumbnails
     public static async Task LoadAsync(Wallpaper w, bool readProperties = false)
     {
         var cache = PathFor(w);
+        if (w.Kind == WallKind.Scene)
+        {
+            var png = System.IO.Path.ChangeExtension(w.Path, ".png");
+            if (File.Exists(png)) w.Thumbnail = new BitmapImage(new Uri(png)) { DecodePixelWidth = 480 };
+            return;
+        }
+        if (w.Kind == WallKind.Web) return;
         try
         {
             if (!File.Exists(cache) && File.Exists(w.Path))
@@ -647,5 +682,84 @@ public static class Thumbnails
         catch { /* a missing or unreadable file just has no thumbnail */ }
         if (File.Exists(cache))
             w.Thumbnail = new BitmapImage(new Uri(cache)) { DecodePixelWidth = 480 };
+    }
+}
+
+
+// ---------------------------------------------------------------------------
+// Scene metadata: the "// @name / @desc / @audio / @mouse / @param" header
+// ---------------------------------------------------------------------------
+public sealed class SceneParam
+{
+    public string Name { get; init; } = "";
+    public string Label { get; init; } = "";
+    public bool IsColor { get; init; }
+    public double Min { get; init; }
+    public double Max { get; init; } = 1;
+    public string Default { get; init; } = "";
+}
+
+public sealed class SceneMeta
+{
+    public string Name { get; set; } = "";
+    public string Description { get; set; } = "";
+    public bool Audio { get; set; }
+    public bool Mouse { get; set; }
+    public List<SceneParam> Params { get; } = new();
+    public string Tags => string.Join("  ·  ", new[] { Audio ? "Reacts to music" : null, Mouse ? "Follows your mouse" : null }.Where(x => x != null));
+
+    public static SceneMeta? Load(string path)
+    {
+        try
+        {
+            var m = new SceneMeta();
+            foreach (var raw in File.ReadLines(path))
+            {
+                int at = raw.IndexOf("// @", StringComparison.Ordinal);
+                if (at < 0) continue;
+                var rest = raw[(at + 4)..].Trim();
+                var key = TakeWord(ref rest);
+                switch (key)
+                {
+                    case "name": m.Name = rest.Trim(); break;
+                    case "desc": m.Description = rest.Trim(); break;
+                    case "audio": m.Audio = true; break;
+                    case "mouse": m.Mouse = true; break;
+                    case "param":
+                        var name = TakeWord(ref rest);
+                        var type = TakeWord(ref rest);
+                        var def = TakeWord(ref rest);
+                        double min = 0, max = 1;
+                        if (type != "color")
+                        {
+                            double.TryParse(TakeWord(ref rest), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out min);
+                            double.TryParse(TakeWord(ref rest), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out max);
+                        }
+                        var label = TakeWord(ref rest);
+                        if (name.Length > 0 && m.Params.Count < 8)
+                            m.Params.Add(new SceneParam { Name = name, Label = label.Length > 0 ? label : name, IsColor = type == "color", Default = def, Min = min, Max = max });
+                        break;
+                }
+            }
+            return m;
+        }
+        catch { return null; }
+    }
+
+    static string TakeWord(ref string s)
+    {
+        s = s.TrimStart();
+        if (s.Length == 0) return "";
+        if (s[0] == '"')
+        {
+            int q = s.IndexOf('"', 1);
+            var w = q < 0 ? s[1..] : s[1..q];
+            s = q < 0 ? "" : s[(q + 1)..];
+            return w;
+        }
+        int sp = s.IndexOf(' ');
+        var word = sp < 0 ? s : s[..sp];
+        s = sp < 0 ? "" : s[sp..];
+        return word;
     }
 }

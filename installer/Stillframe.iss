@@ -1,8 +1,8 @@
-; Stillframe installer (Inno Setup 6)
+﻿; Stillframe installer (Inno Setup 6)
 ; Per-user install: no admin rights needed.
 
 #define AppName "Stillframe"
-#define AppVersion "1.2.0"
+#define AppVersion "1.3.0"
 #define AppExe "Stillframe.exe"
 
 [Setup]

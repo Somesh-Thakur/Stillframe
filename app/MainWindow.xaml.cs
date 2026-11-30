@@ -48,6 +48,7 @@ public sealed partial class MainWindow : Window
         var page = args.IsSettingsSelected ? typeof(SettingsPage) : (args.SelectedItemContainer?.Tag as string) switch
         {
             "playlists" => typeof(PlaylistsPage),
+            "discover" => typeof(DiscoverPage),
             "rules" => typeof(RulesPage),
             _ => typeof(LibraryPage),
         };

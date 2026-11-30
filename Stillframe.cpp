@@ -1582,8 +1582,12 @@ static void WriteStatus()
     _snwprintf_s(path, MAX_PATH, _TRUNCATE, L"%s\\status.ini", g_dataDir);
     FILE* f = nullptr;
     if (_wfopen_s(&f, path, L"w, ccs=UTF-8") != 0 || !f) return;
-    fwprintf(f, L"[player]\nrunning = true\ngame = %s\nrule = %s\ncpu = %.2f\ngpu = %.2f\nspan = %s\n",
-        g_gameRunning ? L"true" : L"false", g_activeRuleExe.c_str(), g_nowCpu, g_nowGpu, g_span ? L"true" : L"false");
+    float bands[16] = {}, bass = 0, level = 0;
+    if (g_listener.Running()) g_listener.Read(bands, bass, level);
+    fwprintf(f, L"[player]\nrunning = true\ngame = %s\nrule = %s\ncpu = %.2f\ngpu = %.2f\nspan = %s\nlistening = %s\naudio_level = %.3f\naudio_packets = %ld\naudio_max_sample = %.4f\naudio_silent_frames = %ld\naudio_error = 0x%08lX (step %d)\n",
+        g_gameRunning ? L"true" : L"false", g_activeRuleExe.c_str(), g_nowCpu, g_nowGpu, g_span ? L"true" : L"false",
+        g_listener.Running() ? L"true" : L"false", level, g_listener.Packets(), g_listener.MaxSample(), g_listener.SilentFrames(),
+        static_cast<unsigned long>(g_listener.Error()), g_listener.Stage());
     for (Screen* s : ActiveScreens())
         fwprintf(f, L"\n[screen %s]\nnumber = %d\nprimary = %s\nrect = %ld,%ld,%ld,%ld\nwallpaper = %s\nstate = %s\nfailed = %s\n",
             s->id.c_str(), s->number, s->primary ? L"true" : L"false", s->rc.left, s->rc.top, s->rc.right, s->rc.bottom,

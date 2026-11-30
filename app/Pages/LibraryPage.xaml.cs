@@ -54,7 +54,8 @@ public sealed partial class LibraryPage : Page
         var q = Search.Text?.Trim() ?? "";
         var items = S.Wallpapers.Where(w =>
             (tag == "all" || (tag == "fav" && w.Favorite) ||
-             (tag == "video" && w.Kind == WallKind.Video) || (tag == "image" && w.Kind == WallKind.Image) || (tag == "gif" && w.Kind == WallKind.Gif)) &&
+             (tag == "video" && w.Kind == WallKind.Video) || (tag == "image" && w.Kind == WallKind.Image) || (tag == "gif" && w.Kind == WallKind.Gif) ||
+             (tag == "scene" && w.Kind == WallKind.Scene) || (tag == "web" && w.Kind == WallKind.Web)) &&
             (q.Length == 0 || w.Title.Contains(q, StringComparison.OrdinalIgnoreCase)));
         var keep = _selected;
         _view.Clear();
@@ -138,14 +139,30 @@ public sealed partial class LibraryPage : Page
         VolumeSlider.Value = w.Volume;
         BrightnessSlider.Value = w.Brightness;
         SaturationSlider.Value = w.Saturation;
-        bool video = w.Kind == WallKind.Video, animated = w.Kind != WallKind.Image;
-        SpeedSlider.Visibility = SpeedLabel.Visibility = animated ? Visibility.Visible : Visibility.Collapsed;
-        VolumeSlider.Visibility = VolumeLabel.Visibility = video ? Visibility.Visible : Visibility.Collapsed;
+        bool video = w.Kind == WallKind.Video, web = w.Kind == WallKind.Web, sceneKind = w.Kind == WallKind.Scene;
+        bool animated = w.Kind is WallKind.Video or WallKind.Gif or WallKind.Scene;
+        Visibility V(bool b) => b ? Visibility.Visible : Visibility.Collapsed;
+        SpeedSlider.Visibility = SpeedLabel.Visibility = V(animated);
+        VolumeSlider.Visibility = VolumeLabel.Visibility = V(video);
+        FitBox.Visibility = FitLabel.Visibility = V(!web && !sceneKind);
+        BrightnessSlider.Visibility = BrightnessLabel.Visibility = SaturationSlider.Visibility = SaturationLabel.Visibility = V(!web);
+        LookHeader.Visibility = ResetLink.Visibility = V(!web);
+        CreditLink.Visibility = V(w.Credit.Length > 0);
+        CreditLink.Content = w.Credit;
+        CreditLink.NavigateUri = Uri.TryCreate(w.CreditUrl, UriKind.Absolute, out var cu) ? cu : null;
+        BuildSceneParams(w);
         FavoriteIcon.Glyph = w.FavoriteGlyph;
         _loadingDetails = false;
 
         // Preview: the real thing, muted, looping.
-        if (video && File.Exists(w.Path))
+        if (sceneKind || web)
+        {
+            PreviewVideo.Source = null;
+            PreviewVideo.Visibility = Visibility.Collapsed;
+            PreviewImage.Visibility = Visibility.Visible;
+            PreviewImage.Source = w.Thumbnail;
+        }
+        else if (video && File.Exists(w.Path))
         {
             PreviewImage.Visibility = Visibility.Collapsed;
             PreviewVideo.Visibility = Visibility.Visible;
@@ -167,6 +184,103 @@ public sealed partial class LibraryPage : Page
         UpdateCost();
     }
 
+    // Scene settings: one control per @param, saved as "param.<name>" and applied live.
+    void BuildSceneParams(Wallpaper w)
+    {
+        SceneParams.Children.Clear();
+        var meta = w.Meta;
+        bool any = meta != null && meta.Params.Count > 0;
+        SceneHeader.Visibility = SceneParams.Visibility = any ? Visibility.Visible : Visibility.Collapsed;
+        if (!any) return;
+        foreach (var p in meta!.Params)
+        {
+            var key = "param." + p.Name;
+            w.Params.TryGetValue(key, out var saved);
+            var row = new Grid { ColumnSpacing = 12 };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(90) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.Children.Add(new TextBlock { Text = p.Label, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
+            FrameworkElement control;
+            if (p.IsColor)
+            {
+                var color = ParseColor(saved ?? p.Default);
+                var swatch = new Microsoft.UI.Xaml.Shapes.Rectangle { Width = 22, Height = 22, RadiusX = 4, RadiusY = 4, Fill = new Microsoft.UI.Xaml.Media.SolidColorBrush(color) };
+                var hex = new TextBlock { Text = ToHex(color), VerticalAlignment = VerticalAlignment.Center };
+                var picker = new ColorPicker { Color = color, IsAlphaEnabled = false, IsMoreButtonVisible = false, IsColorChannelTextInputVisible = false };
+                picker.ColorChanged += (_, e) =>
+                {
+                    swatch.Fill = new Microsoft.UI.Xaml.Media.SolidColorBrush(e.NewColor);
+                    hex.Text = ToHex(e.NewColor);
+                    w.Params[key] = ToHex(e.NewColor);
+                    QueueSave();
+                };
+                var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+                content.Children.Add(swatch);
+                content.Children.Add(hex);
+                var btn = new Button { Content = content, HorizontalAlignment = HorizontalAlignment.Left, Flyout = new Flyout { Content = picker } };
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(btn, p.Label);
+                control = btn;
+            }
+            else
+            {
+                double v = double.TryParse(saved ?? p.Default, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var d) ? d : p.Min;
+                var slider = new Slider { Minimum = p.Min, Maximum = p.Max, StepFrequency = (p.Max - p.Min) / 100, Value = Math.Clamp(v, p.Min, p.Max) };
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(slider, p.Label);
+                slider.ValueChanged += (_, e) =>
+                {
+                    w.Params[key] = e.NewValue.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+                    QueueSave();
+                };
+                control = slider;
+            }
+            Grid.SetColumn(control, 1);
+            row.Children.Add(control);
+            SceneParams.Children.Add(row);
+        }
+    }
+
+    static Windows.UI.Color ParseColor(string hex)
+    {
+        hex = hex.TrimStart('#');
+        if (hex.Length == 6 && uint.TryParse(hex, System.Globalization.NumberStyles.HexNumber, null, out var v))
+            return Windows.UI.Color.FromArgb(255, (byte)(v >> 16), (byte)(v >> 8), (byte)v);
+        return Windows.UI.Color.FromArgb(255, 128, 128, 128);
+    }
+    static string ToHex(Windows.UI.Color c) => $"#{c.R:x2}{c.G:x2}{c.B:x2}";
+
+    void QueueSave()
+    {
+        _saveDebounce.Stop();
+        _saveDebounce.Start();
+    }
+
+    // ------------------------------------------------------------ web pages
+    async void AddWeb_Click(object sender, RoutedEventArgs e)
+    {
+        WebUrl.Text = "";
+        WebDialog.XamlRoot = XamlRoot;
+        if (await WebDialog.ShowAsync() != ContentDialogResult.Primary) return;
+        var text = WebUrl.Text.Trim();
+        if (text.Length == 0) return;
+        if (!text.StartsWith("http", StringComparison.OrdinalIgnoreCase) && !File.Exists(text)) text = "https://" + text;
+        if (text.StartsWith("http", StringComparison.OrdinalIgnoreCase) && !Uri.TryCreate(text, UriKind.Absolute, out _)) return;
+        var title = Uri.TryCreate(text, UriKind.Absolute, out var u) && u.Scheme.StartsWith("http") ? u.Host : System.IO.Path.GetFileNameWithoutExtension(text);
+        var w = S.Import(text, title);
+        S.Save();
+        RebuildView();
+        Gallery.SelectedItem = w;
+    }
+
+    async void BrowseHtml_Click(object sender, RoutedEventArgs e)
+    {
+        var picker = new Windows.Storage.Pickers.FileOpenPicker();
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(App.Window!));
+        picker.FileTypeFilter.Add(".html");
+        picker.FileTypeFilter.Add(".htm");
+        var file = await picker.PickSingleFileAsync();
+        if (file != null) WebUrl.Text = file.Path;
+    }
+
     void UpdateCost()
     {
         var w = _selected;
@@ -177,7 +291,9 @@ public sealed partial class LibraryPage : Page
         GpuBar.Value = w.Gpu ?? 0;
         CpuText.Text = w.Kind == WallKind.Image ? "0%" : w.Cpu is double c ? $"{c:0.0}%" : "–";
         GpuText.Text = w.Kind == WallKind.Image ? "0%" : w.Gpu is double g ? $"{g:0}%" : "–";
-        CostHint.Text = w.Kind == WallKind.Image
+        CostHint.Text = w.Kind == WallKind.Web && w.Cpu is null
+            ? "Web pages can be heavy. Set it as your wallpaper to see its real cost."
+            : w.Kind == WallKind.Image
             ? "Images are drawn once, then use nothing."
             : w.Cpu is null
                 ? "Measured by Stillframe while this wallpaper plays. Set it as your wallpaper to see its real cost."

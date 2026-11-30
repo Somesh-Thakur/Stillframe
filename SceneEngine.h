@@ -266,6 +266,11 @@ public:
         m_level = m_bass = 0;
     }
     bool Running() const { return m_thread != nullptr; }
+    long Error() const { return m_error; }
+    int  Stage() const { return m_stage; }
+    long Packets() const { return m_packets; }
+    float MaxSample() const { return m_maxSample; }
+    long SilentFrames() const { return m_silent; }
     void Read(float bands[16], float& bass, float& level)
     {
         std::lock_guard<std::mutex> g(m_mx);
@@ -281,12 +286,15 @@ private:
         if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return;
         IMMDeviceEnumerator* en = nullptr; IMMDevice* dev = nullptr; IAudioClient* client = nullptr;
         IAudioCaptureClient* cap = nullptr; WAVEFORMATEX* fmt = nullptr;
-        bool ok = SUCCEEDED(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&en))) &&
-                  SUCCEEDED(en->GetDefaultAudioEndpoint(eRender, eConsole, &dev)) &&
-                  SUCCEEDED(dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(&client))) &&
-                  SUCCEEDED(client->GetMixFormat(&fmt)) &&
-                  SUCCEEDED(client->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, 2000000, 0, fmt, nullptr)) &&
-                  SUCCEEDED(client->GetService(IID_PPV_ARGS(&cap))) && SUCCEEDED(client->Start());
+        HRESULT hr = S_OK;
+        auto step = [&](HRESULT r, int stage) { if (FAILED(r)) { hr = r; m_error = static_cast<long>(r); m_stage = stage; } return SUCCEEDED(r); };
+        bool ok = step(CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, IID_PPV_ARGS(&en)), 1) &&
+                  step(en->GetDefaultAudioEndpoint(eRender, eConsole, &dev), 2) &&
+                  step(dev->Activate(__uuidof(IAudioClient), CLSCTX_ALL, nullptr, reinterpret_cast<void**>(&client)), 3) &&
+                  step(client->GetMixFormat(&fmt), 4) &&
+                  step(client->Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, 2000000, 0, fmt, nullptr), 5) &&
+                  step(client->GetService(IID_PPV_ARGS(&cap)), 6) && step(client->Start(), 7);
+        (void)hr;
         bool isFloat = fmt && (fmt->wFormatTag == WAVE_FORMAT_IEEE_FLOAT ||
             (fmt->wFormatTag == WAVE_FORMAT_EXTENSIBLE && reinterpret_cast<WAVEFORMATEXTENSIBLE*>(fmt)->SubFormat == KSDATAFORMAT_SUBTYPE_IEEE_FLOAT));
         int channels = fmt ? fmt->nChannels : 2, bits = fmt ? fmt->wBitsPerSample : 32;
@@ -300,6 +308,7 @@ private:
             UINT32 packet = 0;
             while (SUCCEEDED(cap->GetNextPacketSize(&packet)) && packet > 0)
             {
+                ++m_packets;
                 BYTE* data = nullptr; UINT32 frames = 0; DWORD flags = 0;
                 if (FAILED(cap->GetBuffer(&data, &frames, &flags, nullptr, nullptr))) break;
                 for (UINT32 f = 0; f < frames; ++f)
@@ -314,6 +323,9 @@ private:
                         }
                         s /= static_cast<float>(std::min(2, channels));
                     }
+                    float a = s < 0 ? -s : s;
+                    if (a > m_maxSample) m_maxSample = a;
+                    if (flags & AUDCLNT_BUFFERFLAGS_SILENT) ++m_silent;
                     ring[head] = s;
                     head = (head + 1) % N;
                 }
@@ -393,6 +405,10 @@ private:
 
     HANDLE m_thread = nullptr;
     std::atomic<bool> m_stop{ false };
+    std::atomic<long> m_error{ 0 }, m_packets{ 0 };
+    std::atomic<int> m_stage{ 0 };
+    std::atomic<float> m_maxSample{ 0 };
+    std::atomic<long> m_silent{ 0 };
     std::mutex m_mx;
     float m_bands[16] = {};
     float m_bass = 0, m_level = 0;

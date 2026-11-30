@@ -1,0 +1,129 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="Stillframe.DiscoverPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Stillframe"
+    NavigationCacheMode="Required">
+
+    <Grid Padding="32,24,24,0" RowSpacing="12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+        <TextBlock Text="Discover" Style="{StaticResource TitleTextBlockStyle}" />
+        <SelectorBar x:Name="Tabs" Grid.Row="1" Margin="-12,0,0,0" SelectionChanged="Tabs_SelectionChanged">
+            <SelectorBarItem Text="Scenes" Tag="scenes" IsSelected="True" />
+            <SelectorBarItem Text="Videos from Pexels" Tag="pexels" />
+        </SelectorBar>
+
+        <!-- ============ Built-in scenes ============ -->
+        <Grid x:Name="ScenesPanel" Grid.Row="2" RowSpacing="12">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+            </Grid.RowDefinitions>
+            <TextBlock Style="{StaticResource BodyTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap"
+                       Text="Animated scenes made for Stillframe. Each one is a few kilobytes, runs on your GPU, and has its own colours and settings. Some react to the music playing on your PC or follow your mouse." />
+            <GridView x:Name="SceneGrid" Grid.Row="1" SelectionMode="None" Padding="0,0,0,24">
+                <GridView.ItemTemplate>
+                    <DataTemplate x:DataType="local:SceneCard">
+                        <Grid Width="300" Margin="0,0,8,8" RowSpacing="0" CornerRadius="8"
+                              Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                              BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="168" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <Image Source="{x:Bind Thumbnail}" Stretch="UniformToFill" />
+                            <StackPanel Grid.Row="1" Padding="14,10,14,14" Spacing="4">
+                                <TextBlock Text="{x:Bind Name}" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                                <TextBlock Text="{x:Bind Description}" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" MaxLines="2"
+                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" Height="32" />
+                                <Grid Margin="0,6,0,0">
+                                    <TextBlock Text="{x:Bind Tags}" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center"
+                                               Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                    <Button HorizontalAlignment="Right" Content="{x:Bind ButtonText, Mode=OneWay}" IsEnabled="{x:Bind CanAdd, Mode=OneWay}"
+                                            Tag="{x:Bind}" Click="AddScene_Click" />
+                                </Grid>
+                            </StackPanel>
+                        </Grid>
+                    </DataTemplate>
+                </GridView.ItemTemplate>
+            </GridView>
+        </Grid>
+
+        <!-- ============ Pexels ============ -->
+        <Grid x:Name="PexelsPanel" Grid.Row="2" RowSpacing="12" Visibility="Collapsed">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <!-- Key setup -->
+            <StackPanel x:Name="KeyPanel" Spacing="10" MaxWidth="640" HorizontalAlignment="Left">
+                <TextBlock Text="Free HD videos from Pexels" Style="{StaticResource SubtitleTextBlockStyle}" />
+                <TextBlock TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                           Text="Pexels gives free access to thousands of videos you can use as wallpapers. To browse them, Stillframe needs a free Pexels API key: sign up at Pexels, copy your key, and paste it here. It's stored encrypted on this PC and only sent to Pexels." />
+                <HyperlinkButton Content="Get a free API key at pexels.com/api" NavigateUri="https://www.pexels.com/api/" Padding="0" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <PasswordBox x:Name="KeyBox" Width="380" PlaceholderText="Paste your Pexels API key" />
+                    <Button Content="Save key" Style="{StaticResource AccentButtonStyle}" Click="SaveKey_Click" />
+                </StackPanel>
+                <InfoBar x:Name="KeyError" Severity="Error" IsClosable="True" Title="That key didn't work" Message="Check that you copied the whole key from your Pexels account." />
+            </StackPanel>
+
+            <!-- Search -->
+            <Grid x:Name="SearchBar" Grid.Row="1" ColumnSpacing="12" Visibility="Collapsed">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="360" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <AutoSuggestBox x:Name="PexelsSearch" PlaceholderText="Search videos, like rain, neon city, ocean" QueryIcon="Find"
+                                QuerySubmitted="PexelsSearch_QuerySubmitted" />
+                <ProgressRing x:Name="Busy" Grid.Column="1" Width="20" Height="20" HorizontalAlignment="Left" IsActive="False" />
+                <HyperlinkButton Grid.Column="2" Content="Change API key" Click="ChangeKey_Click" />
+            </Grid>
+            <InfoBar x:Name="PexelsError" Grid.Row="1" Severity="Warning" IsClosable="True" Margin="0,44,0,0" />
+
+            <GridView x:Name="VideoGrid" Grid.Row="2" SelectionMode="None" Padding="0,0,0,12">
+                <GridView.ItemTemplate>
+                    <DataTemplate x:DataType="local:PexelsCard">
+                        <Grid Width="300" Margin="0,0,8,8" CornerRadius="8"
+                              Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                              BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="168" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <Image Source="{x:Bind Thumbnail}" Stretch="UniformToFill" />
+                            <ProgressBar Grid.Row="0" VerticalAlignment="Bottom" Value="{x:Bind Progress, Mode=OneWay}" Maximum="1"
+                                         Visibility="{x:Bind Downloading, Mode=OneWay}" />
+                            <Grid Grid.Row="1" Padding="14,10,14,14">
+                                <StackPanel>
+                                    <HyperlinkButton Content="{x:Bind Video.Byline}" NavigateUri="{x:Bind AuthorUri}" Padding="0" FontSize="13" />
+                                    <TextBlock Text="{x:Bind Video.Info}" Style="{StaticResource CaptionTextBlockStyle}"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                </StackPanel>
+                                <Button HorizontalAlignment="Right" VerticalAlignment="Center" Content="{x:Bind ButtonText, Mode=OneWay}"
+                                        IsEnabled="{x:Bind CanAdd, Mode=OneWay}" Tag="{x:Bind}" Click="AddVideo_Click" />
+                            </Grid>
+                        </Grid>
+                    </DataTemplate>
+                </GridView.ItemTemplate>
+            </GridView>
+
+            <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="4" Padding="0,4,0,12">
+                <TextBlock Text="Videos provided by" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <HyperlinkButton Content="Pexels" NavigateUri="https://www.pexels.com" Padding="2,0" FontSize="12" />
+                <TextBlock Text=". Downloads go to your Videos\Stillframe folder." Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            </StackPanel>
+        </Grid>
+    </Grid>
+</Page>

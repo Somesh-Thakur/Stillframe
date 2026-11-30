@@ -26,7 +26,20 @@ robocopy "app\bin\x64\Release\net10.0-windows10.0.22621.0\win-x64" "dist\app" /E
 if errorlevel 8 exit /b 1
 
 copy /y Stillframe.exe dist\ >nul
+if exist StillframeWeb.exe copy /y StillframeWeb.exe dist\ >nul
 copy /y README.md dist\ >nul
+
+REM Built-in scenes, with freshly rendered thumbnails (this also checks they all compile)
+mkdir dist\scenes
+for %%S in (scenes\*.hlsl) do (
+    "%~dp0Stillframe.exe" --snapshot "%%~fS" "%%~dpnS.png" 640 360 4
+    if errorlevel 1 (
+        echo FAILED: scene %%~nxS does not compile
+        exit /b 1
+    )
+    copy /y "%%S" dist\scenes\ >nul
+    copy /y "%%~dpnS.png" dist\scenes\ >nul
+)
 echo.
 echo   dist\ is ready.
 endlocal
