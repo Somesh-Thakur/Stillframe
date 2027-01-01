@@ -178,6 +178,8 @@ float noise2(float2 p) { float2 i = floor(p), f = frac(p); f = f * f * (3 - 2 * 
     return lerp(lerp(hash21(i), hash21(i + float2(1, 0)), f.x), lerp(hash21(i + float2(0, 1)), hash21(i + 1), f.x), f.y); }
 float fbm(float2 p) { float v = 0, a = 0.5; [unroll] for (int i = 0; i < 5; i++) { v += a * noise2(p); p = p * 2.03 + 17.1; a *= 0.5; } return v; }
 float3 hsv2rgb(float3 c) { float3 p = abs(frac(c.xxx + float3(1, 2.0 / 3, 1.0 / 3)) * 6 - 3); return c.z * lerp(1, saturate(p - 1), c.y); }
+float2 hash22(float2 p) { float a = hash21(p); return float2(a, hash21(p + a * 17.3 + 3.1)); }
+float3 filmic(float3 x) { return saturate(x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14)); }   // bright light rolls off like on film
 #define PI 3.14159265
 )";
     for (size_t i = 0; i < m.params.size(); ++i)

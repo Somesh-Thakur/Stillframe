@@ -98,6 +98,7 @@ public sealed partial class MainWindow : Window
         {
             "playlists" => typeof(PlaylistsPage),
             "discover" => typeof(DiscoverPage),
+            "pointers" => typeof(PointersPage),
             "taskbar" => typeof(TaskbarPage),
             "rules" => typeof(RulesPage),
             _ => typeof(LibraryPage),
@@ -121,7 +122,7 @@ public sealed partial class MainWindow : Window
         else { text = "No wallpaper set"; dot = Res("SystemFillColorNeutralBrush"); }
         StatusText.Text = text;
         StatusDot.Fill = dot;
-        GameText.Text = st.Game ? "Game detected: wallpapers unloaded" :
+        GameText.Text = st.Game ? "Fullscreen app: wallpapers unloaded" :
                         st.Rule.Length > 0 ? $"App rule active: {st.Rule}" : "Game mode ready";
         CostText.Text = st.Running ? $"Stillframe right now: {st.Cpu:0.0}% CPU  ·  {st.Gpu:0}% GPU" : "";
     }

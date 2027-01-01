@@ -146,7 +146,7 @@ public sealed partial class DiscoverPage : Page
                 {
                     Video = v,
                     Thumbnail = Uri.TryCreate(v.Image, UriKind.Absolute, out var img) ? new BitmapImage(img) { DecodePixelWidth = 600 } : null,
-                    Added = S.Wallpapers.Any(w => w.Path.Equals(local, StringComparison.OrdinalIgnoreCase)),
+                    Added = S.Wallpapers.Any(w => w.Path.Equals(local, StringComparison.OrdinalIgnoreCase) || w.Original.Equals(local, StringComparison.OrdinalIgnoreCase)),
                 });
             }
             if (list.Count == 0) ShowPexelsError("No videos matched that search. Try another word.", null);

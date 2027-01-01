@@ -1481,6 +1481,9 @@ static void RestoreAccent() { if (RestoreBackup(ACCENT_BACKUP, kAccentSpots, _co
 
 static void RestorePointers()
 {
+    wchar_t scheme[128] = {}; DWORD size = sizeof(scheme);
+    RegGetValueW(HKEY_CURRENT_USER, POINTER_KEY, L"", RRF_RT_REG_SZ, nullptr, scheme, &size);
+    if (wcsncmp(scheme, L"Stillframe", 10) != 0) { RegDeleteTreeW(HKEY_CURRENT_USER, POINTER_BACKUP); return; }   // you picked others in Windows since
     if (RestoreBackup(POINTER_BACKUP, kPointerSpots, _countof(kPointerSpots)))
         SystemParametersInfoW(SPI_SETCURSORS, 0, nullptr, SPIF_SENDCHANGE);
 }

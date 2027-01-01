@@ -188,6 +188,15 @@
                             <TextBlock x:Name="MeasureText" Style="{StaticResource RowHint}" VerticalAlignment="Center" />
                         </StackPanel>
 
+                        <!-- Lighter copy of a heavy video -->
+                        <StackPanel x:Name="OptimizePanel" Spacing="6">
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                <Button x:Name="OptimizeButton" Click="Optimize_Click" />
+                                <ProgressBar x:Name="OptimizeBar" Width="140" Maximum="1" VerticalAlignment="Center" Visibility="Collapsed" />
+                            </StackPanel>
+                            <TextBlock x:Name="OptimizeText" Style="{StaticResource RowHint}" />
+                        </StackPanel>
+
                         <!-- Scene settings (built from the scene's @param list) -->
                         <TextBlock x:Name="SceneHeader" Text="Scene settings" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,6,0,-4" />
                         <StackPanel x:Name="SceneParams" Spacing="10" />

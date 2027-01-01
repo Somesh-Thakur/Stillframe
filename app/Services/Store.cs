@@ -100,6 +100,7 @@ public sealed class Wallpaper : Observable
     public Dictionary<string, string> Params { get; } = new(StringComparer.OrdinalIgnoreCase);   // scene settings
     public string Credit { get; set; } = "";       // e.g. "Video by Jane Doe on Pexels"
     public string CreditUrl { get; set; } = "";
+    public string Original { get; set; } = "";     // the full-size video, while Path is its optimized copy
     SceneMeta? _meta;
     public SceneMeta? Meta => Kind == WallKind.Scene ? (_meta ??= SceneMeta.Load(Path)) : null;
 
@@ -225,6 +226,7 @@ public sealed class AppSettings : Observable
     public int MaxFps { get => _fps; set => Set(ref _fps, value); }
     bool _taskbar;
     public bool TaskbarEnabled { get => _taskbar; set => Set(ref _taskbar, value); }
+    public bool MatchColors { get; set; }          // Windows accent colour follows the wallpaper
     public string MeasureRequest { get; set; } = "";
 }
 
@@ -305,6 +307,7 @@ public sealed class Store
                 Settings.MaxFps = int.TryParse(s.Get("max_fps"), out var f) ? Math.Clamp(f, 5, 60) : 30;
                 SpanWallpaper = s.Get("span");
                 Settings.TaskbarEnabled = Bool(s.Get("taskbar"), true);
+                Settings.MatchColors = Bool(s.Get("match_colors"), false);
                 SpanPlaylist = s.Get("span_playlist");
             }
             else if (head == "wallpaper" && ParseWallpaper(name, s) is { } w)
@@ -370,6 +373,7 @@ public sealed class Store
             DurationSeconds = Num(s.Get("duration"), 0),
             Credit = s.Get("credit"),
             CreditUrl = s.Get("credit_url"),
+            Original = s.Get("original"),
         };
         foreach (var kv in s.Values) if (kv.Key.StartsWith("param.", StringComparison.OrdinalIgnoreCase)) w.Params[kv.Key] = kv.Value;
         if (System.Text.RegularExpressions.Regex.IsMatch(w.Title, @"^Pexels \d+$") && w.CreditUrl.Length > 0)
@@ -497,6 +501,7 @@ public sealed class Store
         set.Values["max_fps"] = Settings.MaxFps.ToString();
         if (SpanWallpaper.Length > 0) set.Values["span"] = SpanWallpaper;
         set.Values["taskbar"] = B(Settings.TaskbarEnabled);
+        set.Values["match_colors"] = B(Settings.MatchColors);
         if (Settings.MeasureRequest.Length > 0) set.Values["measure"] = Settings.MeasureRequest;
         if (SpanPlaylist.Length > 0) set.Values["span_playlist"] = SpanPlaylist;
         list.Add(set);
@@ -517,6 +522,7 @@ public sealed class Store
             if (w.PixelWidth > 0) { s.Values["width"] = w.PixelWidth.ToString(); s.Values["height"] = w.PixelHeight.ToString(); }
             if (w.DurationSeconds > 0) s.Values["duration"] = N(w.DurationSeconds);
             if (w.Credit.Length > 0) { s.Values["credit"] = w.Credit; s.Values["credit_url"] = w.CreditUrl; }
+            if (w.Original.Length > 0) s.Values["original"] = w.Original;
             foreach (var kv in w.Params) s.Values[kv.Key] = kv.Value;
             list.Add(s);
         }
@@ -610,7 +616,7 @@ public sealed class Store
 
     public Wallpaper Import(string path, string? title = null, string credit = "", string creditUrl = "")
     {
-        var existing = Wallpapers.FirstOrDefault(w => w.Path.Equals(path, StringComparison.OrdinalIgnoreCase));
+        var existing = Wallpapers.FirstOrDefault(w => w.Path.Equals(path, StringComparison.OrdinalIgnoreCase) || w.Original.Equals(path, StringComparison.OrdinalIgnoreCase));
         if (existing != null) return existing;
         var w = new Wallpaper
         {

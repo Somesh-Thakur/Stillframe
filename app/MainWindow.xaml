@@ -53,6 +53,9 @@
                 <NavigationViewItem Content="Playlists" Tag="playlists">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE90B;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
+                <NavigationViewItem Content="Pointers" Tag="pointers">
+                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE962;" /></NavigationViewItem.Icon>
+                </NavigationViewItem>
                 <NavigationViewItem Content="Taskbar" Tag="taskbar">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE90E;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>

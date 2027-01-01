@@ -167,6 +167,7 @@ public sealed partial class LibraryPage : Page
         CreditLink.Content = w.Credit;
         CreditLink.NavigateUri = Uri.TryCreate(w.CreditUrl, UriKind.Absolute, out var cu) ? cu : null;
         BuildSceneParams(w);
+        UpdateOptimize();
         FavoriteIcon.Glyph = w.FavoriteGlyph;
         _loadingDetails = false;
 
@@ -331,6 +332,60 @@ public sealed partial class LibraryPage : Page
             S.ClearMeasureRequest();
             UpdateCost();
         }
+    }
+
+    // ------------------------------------------------------------ lighter copy
+    const string OptimizeHint = "Makes a copy that fits your screen, so it uses less of your graphics card. Your file stays as it is.";
+    Wallpaper? _optimizing;
+
+    void UpdateOptimize(string? message = null)
+    {
+        if (_selected is not { } w) return;
+        bool mine = _optimizing == w;
+        OptimizePanel.Visibility = w.Kind == WallKind.Video ? Visibility.Visible : Visibility.Collapsed;
+        OptimizeButton.IsEnabled = _optimizing == null && !w.Missing;
+        OptimizeButton.Content = mine ? "Optimizing…" : w.Original.Length > 0 ? "Use the original again" : "Optimize";
+        OptimizeBar.Visibility = mine ? Visibility.Visible : Visibility.Collapsed;
+        OptimizeText.Text = message ?? (w.Original.Length > 0 ? "You're using a lighter copy made for your screen." : OptimizeHint);
+    }
+
+    async void Optimize_Click(object sender, RoutedEventArgs e)
+    {
+        if (_selected is not { } w || _optimizing != null) return;
+        if (w.Original.Length > 0)
+        {
+            if (!File.Exists(w.Original)) { UpdateOptimize("The original file isn't there any more, so Stillframe keeps the copy."); return; }
+            SwitchFile(w, w.Original, "");
+            return;
+        }
+        _optimizing = w;
+        OptimizeBar.Value = 0;
+        UpdateOptimize();
+        string? message = null;
+        try
+        {
+            var made = await Optimizer.MakeAsync(w, new Progress<double>(p => OptimizeBar.Value = p));
+            if (!S.Wallpapers.Contains(w)) return;   // removed meanwhile
+            if (made is not { } copy) message = "This video already fits your screen. There's nothing to save.";
+            else
+            {
+                if (w.Gpu is double before) message = $"Done. It used {before:0}% GPU before. Measuring the copy now…";
+                (w.PixelWidth, w.PixelHeight) = (copy.w, copy.h);
+                SwitchFile(w, copy.path, w.Path);
+            }
+        }
+        catch (Exception ex) { App.LogCrash(ex); message = "Windows couldn't convert this video. Nothing was changed."; }
+        finally { _optimizing = null; UpdateOptimize(_selected == w ? message : null); }
+    }
+
+    void SwitchFile(Wallpaper w, string path, string original)
+    {
+        w.Path = path;
+        w.Original = original;
+        if (original.Length == 0) _ = Thumbnails.LoadAsync(w, readProperties: true);   // its own size again
+        w.Cpu = w.Gpu = null;
+        S.RequestMeasure(w);   // saves too
+        if (_selected == w) ShowDetails(w);
     }
 
     void UpdateCost()

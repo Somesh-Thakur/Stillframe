@@ -20,6 +20,7 @@ public sealed partial class SettingsPage : Page
         BatteryBox.IsOn = st.PauseOnBattery;
         SoundBox.IsOn = st.Sound;
         PauseBox.IsOn = st.Paused;
+        ColorsBox.IsOn = st.MatchColors;
         using (var k = Registry.CurrentUser.OpenSubKey(RunKey)) StartupBox.IsOn = k?.GetValue("Stillframe") != null;
         VersionText.Text = $"Stillframe {typeof(App).Assembly.GetName().Version?.ToString(3)}";
         AboutIcon.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "Stillframe.ico")));
@@ -46,6 +47,7 @@ public sealed partial class SettingsPage : Page
         st.PauseOnBattery = BatteryBox.IsOn;
         st.Sound = SoundBox.IsOn;
         st.Paused = PauseBox.IsOn;
+        st.MatchColors = ColorsBox.IsOn;
         S.Save();
     }
 

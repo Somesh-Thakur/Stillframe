@@ -74,6 +74,17 @@
                 <ToggleSwitch x:Name="PauseBox" AutomationProperties.Name="Pause all wallpapers" Grid.Column="2" OnContent="" OffContent="" MinWidth="0" Toggled="Toggled" />
             </Grid>
 
+            <TextBlock Text="Look" Style="{StaticResource SectionHeader}" />
+            <Grid Style="{StaticResource SettingRow}">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                <FontIcon Glyph="&#xE790;" />
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock Text="Match Windows colours to your wallpaper" Style="{StaticResource RowTitle}" />
+                    <TextBlock Text="The Windows accent colour follows the main screen's wallpaper, playlists too. Turn this off to get your own colour back." Style="{StaticResource RowHint}" />
+                </StackPanel>
+                <ToggleSwitch x:Name="ColorsBox" AutomationProperties.Name="Match Windows colours to your wallpaper" Grid.Column="2" OnContent="" OffContent="" MinWidth="0" Toggled="Toggled" />
+            </Grid>
+
             <TextBlock Text="Startup" Style="{StaticResource SectionHeader}" />
             <Grid Style="{StaticResource SettingRow}">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
