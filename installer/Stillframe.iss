@@ -2,7 +2,7 @@
 ; Per-user install: no admin rights needed.
 
 #define AppName "Stillframe"
-#define AppVersion "1.6.0"
+#define AppVersion "1.6.1"
 #define AppExe "Stillframe.exe"
 
 [Setup]
