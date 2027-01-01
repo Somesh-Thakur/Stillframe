@@ -29,7 +29,7 @@
             <GridView x:Name="SceneGrid" Grid.Row="1" SelectionMode="None" Padding="0,0,0,24">
                 <GridView.ItemTemplate>
                     <DataTemplate x:DataType="local:SceneCard">
-                        <Grid Width="320" Margin="0,0,8,8" RowSpacing="0" CornerRadius="8"
+                        <Grid Width="308" Margin="0,0,8,8" RowSpacing="0" CornerRadius="8"
                               Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                               BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
                             <Grid.RowDefinitions>
@@ -94,7 +94,7 @@
             <GridView x:Name="VideoGrid" Grid.Row="2" SelectionMode="None" Padding="0,0,0,12">
                 <GridView.ItemTemplate>
                     <DataTemplate x:DataType="local:PexelsCard">
-                        <Grid Width="320" Margin="0,0,8,8" CornerRadius="8"
+                        <Grid Width="308" Margin="0,0,8,8" CornerRadius="8"
                               Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                               BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
                             <Grid.RowDefinitions>

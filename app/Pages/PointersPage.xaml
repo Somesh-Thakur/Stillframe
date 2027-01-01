@@ -31,7 +31,7 @@
             <GridView x:Name="Styles" SelectionMode="None">
                 <GridView.ItemTemplate>
                     <DataTemplate x:DataType="local:PointerCard">
-                        <Grid Width="320" Margin="0,0,8,8" CornerRadius="8" BorderThickness="1"
+                        <Grid Width="308" Margin="0,0,8,8" CornerRadius="8" BorderThickness="1"
                               Background="{ThemeResource CardBackgroundFillColorDefaultBrush}" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="96" />

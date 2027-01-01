@@ -447,6 +447,8 @@ static ID3D11VertexShader*   g_vs = nullptr;
 static ID3D11PixelShader*    g_ps = nullptr;
 static ID3D11Buffer*         g_cb = nullptr;
 static ID3D11SamplerState*   g_sampler = nullptr;
+static ID3D11ShaderResourceView* g_noise = nullptr;    // random values for scenes
+static ID3D11SamplerState*   g_noiseWrap = nullptr;
 static IWICImagingFactory*   g_wic = nullptr;
 static ID3D11Buffer*         g_sceneCB = nullptr;
 static scene::Listener       g_listener;
@@ -606,11 +608,11 @@ static bool EnsureD3D()
     sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
     sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
     sd.MaxLOD = D3D11_FLOAT32_MAX;
-    ok = ok && SUCCEEDED(g_d3d->CreateBuffer(&bd, nullptr, &g_cb)) && SUCCEEDED(g_d3d->CreateSamplerState(&sd, &g_sampler)) &&
+    ok = ok && SUCCEEDED(g_d3d->CreateBuffer(&bd, nullptr, &g_cb)) && SUCCEEDED(g_d3d->CreateSamplerState(&sd, &g_sampler)) && scene::CreateNoise(g_d3d, &g_noise, &g_noiseWrap) &&
          SUCCEEDED(MFCreateDXGIDeviceManager(&g_dxgiToken, &g_dxgiMgr)) && SUCCEEDED(g_dxgiMgr->ResetDevice(g_d3d, g_dxgiToken));
     if (!ok)
     {
-        SafeRelease(g_dxgiMgr); SafeRelease(g_sampler); SafeRelease(g_cb); SafeRelease(g_ps); SafeRelease(g_vs);
+        SafeRelease(g_dxgiMgr); SafeRelease(g_noise); SafeRelease(g_noiseWrap); SafeRelease(g_sampler); SafeRelease(g_cb); SafeRelease(g_ps); SafeRelease(g_vs);
         SafeRelease(g_ctx); SafeRelease(g_d3d);
     }
     return ok;
@@ -619,7 +621,7 @@ static bool EnsureD3D()
 static void ReleaseD3D()
 {
     SafeRelease(g_sceneCB);
-    SafeRelease(g_dxgiMgr); SafeRelease(g_sampler); SafeRelease(g_cb); SafeRelease(g_ps); SafeRelease(g_vs);
+    SafeRelease(g_dxgiMgr); SafeRelease(g_noise); SafeRelease(g_noiseWrap); SafeRelease(g_sampler); SafeRelease(g_cb); SafeRelease(g_ps); SafeRelease(g_vs);
     SafeRelease(g_ctx); SafeRelease(g_d3d);
 }
 
@@ -1044,6 +1046,8 @@ static void DrawScene(Screen& s, bool advance)
     g_ctx->VSSetConstantBuffers(0, 1, &g_cb);
     g_ctx->PSSetShader(s.scenePS, nullptr, 0);
     g_ctx->PSSetConstantBuffers(0, 1, &g_sceneCB);
+    g_ctx->PSSetShaderResources(0, 1, &g_noise);
+    g_ctx->PSSetSamplers(0, 1, &g_noiseWrap);
     g_ctx->Draw(3, 0);
     g_ctx->OMSetRenderTargets(0, nullptr, nullptr);
     rtv->Release();
@@ -1218,16 +1222,20 @@ static DWORD WINAPI RenderThreadProc(LPVOID)
         if (WaitForMultipleObjects(2, waits, FALSE, INFINITE) == WAIT_OBJECT_0) break;
         EnterCriticalSection(&g_lock);
         bool animating = false;
+        int fps = 0;
         if (g_d3d)
         {
             for (Screen* s : ActiveScreens())
             {
                 if (s->state == PlayState::Unloaded) continue;
                 RenderScreen(*s);
-                animating |= s->state == PlayState::Playing && (s->kind == Kind::Video || s->kind == Kind::Scene || (s->kind == Kind::Gif && s->gif.size() > 1));
+                if (s->state != PlayState::Playing || !(s->kind == Kind::Video || s->kind == Kind::Scene || (s->kind == Kind::Gif && s->gif.size() > 1))) continue;
+                animating = true;
+                // shortcut: one loop draws every screen, so a slow scene next to a video runs at the video's rate
+                fps = std::max(fps, s->kind == Kind::Scene && s->sceneMeta.fps > 0 ? std::min(g_cfg.maxFps, s->sceneMeta.fps) : g_cfg.maxFps);
             }
         }
-        int fps = g_cfg.maxFps;
+        if (!fps) fps = g_cfg.maxFps;
         if (!animating) ResetEvent(g_renderWake);   // static content drawn: sleep until woken
         LeaveCriticalSection(&g_lock);
         if (WaitForSingleObject(g_renderStop, 1000 / std::max(1, fps)) == WAIT_OBJECT_0) break;
@@ -2255,6 +2263,8 @@ static int Snapshot()
     g_ctx->VSSetConstantBuffers(0, 1, &g_cb);
     g_ctx->PSSetShader(ps, nullptr, 0);
     g_ctx->PSSetConstantBuffers(0, 1, &g_sceneCB);
+    g_ctx->PSSetShaderResources(0, 1, &g_noise);
+    g_ctx->PSSetSamplers(0, 1, &g_noiseWrap);
     g_ctx->Draw(3, 0);
     g_ctx->CopyResource(staging, rt);
     D3D11_MAPPED_SUBRESOURCE map = {};

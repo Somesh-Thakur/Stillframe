@@ -39,16 +39,19 @@ Stillframe plays videos, images, GIFs, animated scenes and web pages behind your
 | | |
 |---|---|
 | **Any wallpaper** | Videos (MP4, MKV, WebM, MOV, WMV, AVI), images, GIFs and web pages. Drag them in, or search thousands of free HD videos from Pexels inside the app. |
-| **Animated scenes** | Eight original scenes, each a few kilobytes: Aurora, Synthwave, Pulse ring, Warp, Fireflies, Lava lamp, Liquid and Dusk ocean. Some react to the music playing on your PC, and some follow your mouse. |
+| **Animated scenes** | Thirteen original scenes, each a few kilobytes: Aurora, Black hole, Deep space, Dusk ocean, Firefly forest, Lava lamp, Misty peaks, Night city, Pulse ring, Rainy window, Silk, Snowy night and Synthwave. Some react to the music playing on your PC, and some follow your mouse. |
 | **Every screen** | A different wallpaper per monitor, one on all of them, or one stretched across all of them. |
 | **Playlists** | Change the wallpaper every few minutes, or by time of day. |
 | **App rules** | While a chosen app is in front, free everything, pause, or switch wallpaper. Handy for windowed games, OBS and video editors. |
 | **Taskbar** | Clear, acrylic, blur, tinted or the Windows default. Any edge, icons on the left or centred, the day on the clock, and an optional compact tray. |
+| **Optimize** | One click makes a lighter copy of a heavy video, sized for your screen. Your original file isn't touched. |
+| **Mouse pointers** | Five pointer styles in any colour, or your own `.cur` and `.ani` files. One click brings your old pointers back. |
+| **Windows colours** | If you turn it on, the Windows accent colour follows your wallpaper. |
 | **Look and playback** | Per-wallpaper fit, speed, volume, brightness and saturation, applied live as you drag. |
 
 <p align="center">
   <img src="docs/assets/taskbar.png" alt="Taskbar settings" width="49%">
-  <img src="docs/assets/settings.png" alt="Gaming and performance settings" width="49%">
+  <img src="docs/assets/pointers.png" alt="Mouse pointer styles" width="49%">
 </p>
 
 ## When it stops working
@@ -60,7 +63,7 @@ Stillframe plays videos, images, GIFs, animated scenes and web pages behind your
 | On battery or battery saver | Pauses |
 | PC locked or screen off | Pauses |
 
-Measured on a laptop: a 1080p video costs about 6 to 8% of one CPU core and about 15% GPU (hardware decoding). A scene costs about 2.5% CPU and almost no GPU. While paused or unloaded, the cost is 0%, and an unloaded player uses about 8 MB of RAM.
+Measured on a laptop: a 1080p video costs about 6 to 8% of one CPU core and about 15% GPU (hardware decoding). The built-in scenes cost under 1% CPU and 6 to 19% of an Intel integrated GPU at 2560 × 1600. While paused or unloaded, the cost is 0%, and an unloaded player uses about 8 MB of RAM.
 
 ## Install
 
@@ -122,7 +125,7 @@ float3 scene(float2 uv, float2 px)        // uv: 0..1, origin bottom-left
 }
 ```
 
-Helpers: `hash21`, `noise2`, `fbm` and `hsv2rgb`. Each `@param` shows up in the app as a setting and in your code as `P_<name>`.
+Helpers: `hash21`, `hash22`, `noise2`, `fbm`, `hsv2rgb` and `filmic`. Add `// @lines 900` to a heavy scene to draw at most 900 lines and let Windows scale it up, and `// @fps 20` to a slow one. Each `@param` shows up in the app as a setting and in your code as `P_<name>`.
 
 ## Roadmap
 

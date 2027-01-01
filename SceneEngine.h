@@ -11,6 +11,7 @@
 //     // @audio    (scene reacts to sound: the player listens only while it plays)
 //     // @mouse    (scene reacts to the mouse)
 //     // @lines    900   (draw at most this many lines and let Windows scale it up: for costly scenes)
+//     // @fps      20    (slow scenes look the same with fewer frames)
 //     // @param    glow   float  1.0  0.2 2.0  "Glow"
 //     // @param    tint   color  #7cf2c8       "Colour"
 //
@@ -46,6 +47,7 @@ struct Meta
     std::wstring name, desc;
     bool audio = false, mouse = false;
     int  lines = 0;                  // 0 = full resolution
+    int  fps = 0;                    // 0 = as set in the app
     std::vector<Param> params;
 };
 
@@ -135,6 +137,7 @@ inline Meta ParseMeta(const std::string& src)
         else if (key == "audio") m.audio = true;
         else if (key == "mouse") m.mouse = true;
         else if (key == "lines") m.lines = std::max(0, atoi(word(rest).c_str()));
+        else if (key == "fps") m.fps = std::max(0, atoi(word(rest).c_str()));
         else if (key == "param" && m.params.size() < 8)
         {
             Param p;
@@ -174,12 +177,14 @@ cbuffer SF : register(b0)
 };
 float audio(int band) { band = clamp(band, 0, 15); return sfAudio[band >> 2][band & 3]; }
 float hash21(float2 p) { p = frac(p * float2(123.34, 456.21)); p += dot(p, p + 45.32); return frac(p.x * p.y); }
-float noise2(float2 p) { float2 i = floor(p), f = frac(p); f = f * f * (3 - 2 * f);
-    return lerp(lerp(hash21(i), hash21(i + float2(1, 0)), f.x), lerp(hash21(i + float2(0, 1)), hash21(i + 1), f.x), f.y); }
+Texture2D<float> sfNoise : register(t0); SamplerState sfWrap : register(s0);   // 256 x 256 random values: far cheaper than hashing four corners
+float noise2(float2 p) { float2 i = floor(p), f = p - i; f = f * f * (3 - 2 * f);
+    float4 g = sfNoise.Gather(sfWrap, (i + 1) / 256); return lerp(lerp(g.w, g.z, f.x), lerp(g.x, g.y, f.x), f.y); }
 float fbm(float2 p) { float v = 0, a = 0.5; [unroll] for (int i = 0; i < 5; i++) { v += a * noise2(p); p = p * 2.03 + 17.1; a *= 0.5; } return v; }
 float3 hsv2rgb(float3 c) { float3 p = abs(frac(c.xxx + float3(1, 2.0 / 3, 1.0 / 3)) * 6 - 3); return c.z * lerp(1, saturate(p - 1), c.y); }
 float2 hash22(float2 p) { float a = hash21(p); return float2(a, hash21(p + a * 17.3 + 3.1)); }
-float3 filmic(float3 x) { return saturate(x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14)); }   // bright light rolls off like on film
+float3 film1(float3 x) { return saturate(x * (2.51 * x + 0.03) / (x * (2.43 * x + 0.59) + 0.14)); }
+float3 filmic(float3 x) { x = max(x, 0.0); float m = max(max(x.r, x.g), max(x.b, 1e-4)); return lerp(film1(x), x / m * film1(m), 0.6); }   // bright light rolls off like on film, and keeps its colour
 #define PI 3.14159265
 )";
     for (size_t i = 0; i < m.params.size(); ++i)
@@ -212,7 +217,7 @@ inline bool Compile(ID3D11Device* dev, const std::wstring& path, Meta& meta, ID3
     meta = ParseMeta(src);
     std::string full = Header(meta) + src + Footer();
     ID3DBlob* code = nullptr; ID3DBlob* errs = nullptr;
-    HRESULT hr = D3DCompile(full.c_str(), full.size(), "scene", nullptr, nullptr, "SF_Main", "ps_4_0",
+    HRESULT hr = D3DCompile(full.c_str(), full.size(), "scene", nullptr, nullptr, "SF_Main", "ps_5_0",
         D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errs);
     if (FAILED(hr))
     {
@@ -226,6 +231,24 @@ inline bool Compile(ID3D11Device* dev, const std::wstring& path, Meta& meta, ID3
     hr = dev->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, ps);
     code->Release();
     return SUCCEEDED(hr);
+}
+
+// The random values behind noise2, always the same ones. Bind with BindNoise before drawing a scene.
+inline bool CreateNoise(ID3D11Device* dev, ID3D11ShaderResourceView** srv, ID3D11SamplerState** wrap)
+{
+    std::vector<unsigned short> v(256 * 256);
+    unsigned x = 2463534242u;
+    for (auto& o : v) { x ^= x << 13; x ^= x >> 17; x ^= x << 5; o = static_cast<unsigned short>(x >> 16); }
+    D3D11_TEXTURE2D_DESC td = { 256, 256, 1, 1, DXGI_FORMAT_R16_UNORM, { 1, 0 }, D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE, 0, 0 };
+    D3D11_SUBRESOURCE_DATA init = { v.data(), 512, 0 };
+    D3D11_SAMPLER_DESC sd = {};
+    sd.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
+    sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_WRAP;
+    ID3D11Texture2D* tex = nullptr;
+    bool ok = SUCCEEDED(dev->CreateTexture2D(&td, &init, &tex)) && SUCCEEDED(dev->CreateShaderResourceView(tex, nullptr, srv)) &&
+              SUCCEEDED(dev->CreateSamplerState(&sd, wrap));
+    if (tex) tex->Release();
+    return ok;
 }
 
 // Fill parameter values: saved settings ("param.<name>" -> "0.5" or "#rrggbb"), else defaults.
