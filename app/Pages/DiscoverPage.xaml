@@ -14,21 +14,21 @@
         </Grid.RowDefinitions>
         <TextBlock Text="Discover" Style="{StaticResource TitleTextBlockStyle}" />
         <SelectorBar x:Name="Tabs" Grid.Row="1" Margin="-12,0,0,0" SelectionChanged="Tabs_SelectionChanged">
-            <SelectorBarItem Text="Scenes" Tag="scenes" IsSelected="True" />
+            <SelectorBarItem Text="Made for Stillframe" Tag="builtin" IsSelected="True" />
             <SelectorBarItem Text="Videos from Pexels" Tag="pexels" />
         </SelectorBar>
 
-        <!-- ============ Built-in scenes ============ -->
-        <Grid x:Name="ScenesPanel" Grid.Row="2" RowSpacing="12">
+        <!-- ============ Built-in wallpapers ============ -->
+        <Grid x:Name="BuiltInPanel" Grid.Row="2" RowSpacing="12">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
             </Grid.RowDefinitions>
             <TextBlock Style="{StaticResource BodyTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" MaxWidth="820" HorizontalAlignment="Left"
-                       Text="Animated scenes made for Stillframe. Each one is a few kilobytes, runs on your GPU, and has its own colours and settings. Some react to the music playing on your PC or follow your mouse." />
-            <GridView x:Name="SceneGrid" Grid.Row="1" SelectionMode="None" Padding="0,0,0,24">
+                       Text="Looping wallpapers modelled, lit and rendered for Stillframe. Point at one to see it move." />
+            <GridView x:Name="BuiltInGrid" Grid.Row="1" SelectionMode="None" Padding="0,0,0,24">
                 <GridView.ItemTemplate>
-                    <DataTemplate x:DataType="local:SceneCard">
+                    <DataTemplate x:DataType="local:BuiltInCard">
                         <Grid Width="308" Margin="0,0,8,8" RowSpacing="0" CornerRadius="8"
                               Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                               BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
@@ -36,17 +36,15 @@
                                 <RowDefinition Height="180" />
                                 <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
-                            <Image Source="{x:Bind Thumbnail}" Stretch="UniformToFill" />
+                            <Grid Tag="{x:Bind}" Background="Transparent" PointerEntered="Thumb_PointerEntered" PointerExited="Thumb_PointerExited">
+                                <Image Source="{x:Bind Thumbnail}" Stretch="UniformToFill" />
+                            </Grid>
                             <StackPanel Grid.Row="1" Padding="14,10,14,14" Spacing="4">
                                 <TextBlock Text="{x:Bind Name}" Style="{StaticResource BodyStrongTextBlockStyle}" />
                                 <TextBlock Text="{x:Bind Description}" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" MaxLines="2"
                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" Height="32" />
-                                <Grid Margin="0,6,0,0">
-                                    <TextBlock Text="{x:Bind Tags}" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center"
-                                               Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" />
-                                    <Button HorizontalAlignment="Right" Content="{x:Bind ButtonText, Mode=OneWay}" IsEnabled="{x:Bind CanAdd, Mode=OneWay}"
-                                            Tag="{x:Bind}" Click="AddScene_Click" />
-                                </Grid>
+                                <Button Margin="0,6,0,0" HorizontalAlignment="Right" Content="{x:Bind ButtonText, Mode=OneWay}" IsEnabled="{x:Bind CanAdd, Mode=OneWay}"
+                                        Tag="{x:Bind}" Click="AddBuiltIn_Click" />
                             </StackPanel>
                         </Grid>
                     </DataTemplate>

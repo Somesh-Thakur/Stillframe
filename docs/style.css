@@ -115,13 +115,13 @@ main > section { padding: clamp(3.5rem, 8vw, 7rem) clamp(1.25rem, 5vw, 4rem); }
 .shot img { width: 100%; height: auto; display: block; border-radius: 10px; border: 1px solid var(--line); }
 .shot.wide img { box-shadow: 0 30px 70px -35px rgba(0, 0, 0, 0.8); }
 
-.scene-strip {
-  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(200px, 44%), 1fr)); gap: 0.75rem;
+.wallpaper-strip {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(240px, 44%), 1fr)); gap: 0.75rem;
   margin-top: 1.5rem; overflow-x: auto; padding-bottom: 0.5rem;
 }
-.scene-strip figure { margin: 0; }
-.scene-strip img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 8px; display: block; }
-.scene-strip figcaption { font-size: 0.85rem; color: var(--cream-dim); margin-top: 0.35rem; }
+.wallpaper-strip figure { margin: 0; }
+.wallpaper-strip img { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; border-radius: 8px; display: block; }
+.wallpaper-strip figcaption { font-size: 0.85rem; color: var(--cream-dim); margin-top: 0.35rem; }
 
 /* ---------- gaming ---------- */
 .gaming, .taskbar-sec {

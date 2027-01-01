@@ -6,12 +6,11 @@ using Microsoft.UI.Xaml.Media.Imaging;
 
 namespace Stillframe;
 
-public sealed class SceneCard : Observable
+public sealed class BuiltInCard : Observable
 {
     public string Path { get; init; } = "";
     public string Name { get; init; } = "";
     public string Description { get; init; } = "";
-    public string Tags { get; init; } = "";
     public ImageSource? Thumbnail { get; init; }
     bool _added;
     public bool Added { get => _added; set { if (Set(ref _added, value)) { Raise(nameof(ButtonText)); Raise(nameof(CanAdd)); } } }
@@ -35,7 +34,15 @@ public sealed class PexelsCard : Observable
 
 public sealed partial class DiscoverPage : Page
 {
-    readonly ObservableCollection<SceneCard> _scenes = new();
+    // The videos that ship with Stillframe, in the "wallpapers" folder.
+    static readonly (string File, string Name, string Description)[] BuiltIn =
+    {
+        ("ferrofluid", "Ferrofluid", "Black magnetic liquid pulled into spikes, turning slowly against orange."),
+        ("fluted-glass", "Fluted glass", "A warm light drifting behind ribbed glass."),
+        ("raked-sand", "Raked sand", "Low sun moving across sand lines and dark stones."),
+        ("satin", "Satin", "Slow folds in heavy green cloth."),
+    };
+    readonly ObservableCollection<BuiltInCard> _builtIn = new();
     readonly ObservableCollection<PexelsCard> _videos = new();
     readonly HoverPreview _preview = new();
     string? _key;
@@ -45,46 +52,45 @@ public sealed partial class DiscoverPage : Page
     public DiscoverPage()
     {
         InitializeComponent();
-        SceneGrid.ItemsSource = _scenes;
+        BuiltInGrid.ItemsSource = _builtIn;
         VideoGrid.ItemsSource = _videos;
-        Loaded += (_, _) => { LoadScenes(); _key = SecretStore.LoadPexelsKey(); UpdatePexelsUi(); };
+        Loaded += (_, _) => { LoadBuiltIn(); _key = SecretStore.LoadPexelsKey(); UpdatePexelsUi(); };
         Unloaded += (_, _) => _preview.Stop();
     }
 
     void Tabs_SelectionChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
         bool pexels = (Tabs.SelectedItem?.Tag as string) == "pexels";
-        ScenesPanel.Visibility = pexels ? Visibility.Collapsed : Visibility.Visible;
+        BuiltInPanel.Visibility = pexels ? Visibility.Collapsed : Visibility.Visible;
+        _preview.Stop();
         PexelsPanel.Visibility = pexels ? Visibility.Visible : Visibility.Collapsed;
         if (pexels && _key != null && !_loadedVideos) _ = LoadVideosAsync(null);
     }
 
-    // ------------------------------------------------------------ scenes
-    void LoadScenes()
+    // ------------------------------------------------------------ built-in wallpapers
+    void LoadBuiltIn()
     {
-        _scenes.Clear();
-        if (!Directory.Exists(S.ScenesDir)) return;
-        foreach (var file in Directory.GetFiles(S.ScenesDir, "*.hlsl").OrderBy(f => f))
+        _builtIn.Clear();
+        foreach (var (name, title, description) in BuiltIn)
         {
-            var meta = SceneMeta.Load(file);
-            if (meta == null) continue;
-            var png = System.IO.Path.ChangeExtension(file, ".png");
-            _scenes.Add(new SceneCard
+            var file = System.IO.Path.Combine(S.WallpapersDir, name + ".mp4");
+            if (!File.Exists(file)) continue;
+            var jpg = System.IO.Path.ChangeExtension(file, ".jpg");
+            _builtIn.Add(new BuiltInCard
             {
                 Path = file,
-                Name = meta.Name.Length > 0 ? meta.Name : System.IO.Path.GetFileNameWithoutExtension(file),
-                Description = meta.Description,
-                Tags = meta.Tags,
-                Thumbnail = File.Exists(png) ? new BitmapImage(new Uri(png)) { DecodePixelWidth = 600 } : null,
-                Added = S.Wallpapers.Any(w => w.Path.Equals(file, StringComparison.OrdinalIgnoreCase)),
+                Name = title,
+                Description = description,
+                Thumbnail = File.Exists(jpg) ? new BitmapImage(new Uri(jpg)) { DecodePixelWidth = 600 } : null,
+                Added = S.Wallpapers.Any(w => w.Path.Equals(file, StringComparison.OrdinalIgnoreCase) || w.Original.Equals(file, StringComparison.OrdinalIgnoreCase)),
             });
         }
     }
 
-    void AddScene_Click(object sender, RoutedEventArgs e)
+    void AddBuiltIn_Click(object sender, RoutedEventArgs e)
     {
-        if ((sender as FrameworkElement)?.Tag is not SceneCard card) return;
-        S.Import(card.Path);
+        if ((sender as FrameworkElement)?.Tag is not BuiltInCard card) return;
+        S.Import(card.Path, card.Name);
         S.Save();
         card.Added = true;
     }
@@ -172,10 +178,11 @@ public sealed partial class DiscoverPage : Page
         finally { card.Downloading = false; }
     }
 
-    // Hover a Pexels thumbnail to watch a small preview of the video.
+    // Hover a thumbnail to watch a small preview of the video.
     void Thumb_PointerEntered(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
     {
-        if (sender is Panel host && host.Tag is PexelsCard card && Uri.TryCreate(card.Video.PreviewUrl, UriKind.Absolute, out var uri))
+        if (sender is Panel { Tag: BuiltInCard own } panel) _preview.Enter(panel, new Uri(own.Path));
+        else if (sender is Panel host && host.Tag is PexelsCard card && Uri.TryCreate(card.Video.PreviewUrl, UriKind.Absolute, out var uri))
             _preview.Enter(host, uri);
     }
 

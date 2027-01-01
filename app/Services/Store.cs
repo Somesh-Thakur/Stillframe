@@ -611,8 +611,8 @@ public sealed class Store
         return ext == ".gif" || ext == ".hlsl" || ext == ".html" || ext == ".htm" || VideoExt.Contains(ext) || ImageExt.Contains(ext);
     }
 
-    /// Built-in scenes ship next to the player in "scenes".
-    public string ScenesDir => System.IO.Path.Combine(System.IO.Path.GetDirectoryName(PlayerExe) ?? "", "scenes");
+    /// Built-in wallpapers ship next to the player in "wallpapers".
+    public string WallpapersDir => System.IO.Path.Combine(System.IO.Path.GetDirectoryName(PlayerExe) ?? "", "wallpapers");
 
     public Wallpaper Import(string path, string? title = null, string credit = "", string creditUrl = "")
     {

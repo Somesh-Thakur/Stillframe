@@ -20,7 +20,7 @@ public sealed class PointerCard : Observable
 public sealed partial class PointersPage : Page
 {
     static readonly (string name, uint rgb)[] Presets =
-        { ("Blue", 0x2F7BFF), ("Cyan", 0x13C4D6), ("Green", 0x2FBF5B), ("Yellow", 0xF2B705), ("Orange", 0xFF7A2F), ("Red", 0xE8394A), ("Pink", 0xF0569D), ("Purple", 0x8B5CF6) };
+        { ("Clear", 0xD5DCE6), ("Blue", 0x2F7BFF), ("Cyan", 0x13C4D6), ("Green", 0x2FBF5B), ("Yellow", 0xF2B705), ("Orange", 0xFF7A2F), ("Red", 0xE8394A), ("Pink", 0xF0569D), ("Purple", 0x8B5CF6) };
     static readonly string[] Shown = { "Arrow", "Hand", "IBeam", "Arrow", "Hand", "Wait" };   // three on light, three on dark
 
     readonly List<PointerCard> _cards = Enum.GetValues<PointerStyle>().Select(s => new PointerCard { Style = s }).ToList();
@@ -46,23 +46,31 @@ public sealed partial class PointersPage : Page
     void Picker_ColorChanged(ColorPicker sender, ColorChangedEventArgs e)
     {
         _color = e.NewColor;
-        foreach (var card in _cards) card.Preview = Strip(card.Style);
+        foreach (var card in _cards) _ = Draw(card, _color);
     }
 
-    // Six 48-pixel pointers side by side
-    WriteableBitmap Strip(PointerStyle style)
+    async Task Draw(PointerCard card, Color color)
     {
-        const int n = 48;
+        var all = await Task.Run(() => color == _color ? Strip(card.Style, color) : null);   // dragging in the picker: only the last colour counts
+        if (all == null || color != _color) return;
+        var bmp = new WriteableBitmap(Size * Shown.Length, Size);
+        using (var s = bmp.PixelBuffer.AsStream()) s.Write(all);
+        card.Preview = bmp;
+    }
+
+    // Six pointers side by side, drawn at twice the size they're shown so they're sharp on a scaled screen
+    const int Size = 96;
+    static byte[] Strip(PointerStyle style, Color color)
+    {
+        const int n = Size;
         var all = new byte[n * n * 4 * Shown.Length];
         for (int k = 0; k < Shown.Length; k++)
         {
-            var px = Pointers.Render(Shown[k], style, _color, n, 6);
+            var px = Pointers.Render(Shown[k], style, color, n, 6);
             for (int i = 0; i < px.Length; i += 4) for (int j = 0; j < 3; j++) px[i + j] = (byte)(px[i + j] * px[i + 3] / 255);   // XAML wants premultiplied
             for (int y = 0; y < n; y++) Array.Copy(px, y * n * 4, all, (y * Shown.Length + k) * n * 4, n * 4);
         }
-        var bmp = new WriteableBitmap(n * Shown.Length, n);
-        using (var s = bmp.PixelBuffer.AsStream()) s.Write(all);
-        return bmp;
+        return all;
     }
 
     async void Use_Click(object sender, RoutedEventArgs e)

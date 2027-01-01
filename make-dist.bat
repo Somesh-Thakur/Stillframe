@@ -34,17 +34,12 @@ if exist "%~dp0..\Ledge\build.bat" (
 )
 copy /y README.md dist\ >nul
 
-REM Built-in scenes, with freshly rendered thumbnails (this also checks they all compile)
-mkdir dist\scenes
-for %%S in (scenes\*.hlsl) do (
-    "%~dp0Stillframe.exe" --snapshot "%%~fS" "%%~dpnS.png" 640 360 4
-    if errorlevel 1 (
-        echo FAILED: scene %%~nxS does not compile
-        exit /b 1
-    )
-    copy /y "%%S" dist\scenes\ >nul
-    copy /y "%%~dpnS.png" dist\scenes\ >nul
-)
+REM Built-in wallpapers: looping videos and their thumbnails
+robocopy wallpapers dist\wallpapers *.mp4 *.jpg /NFL /NDL /NJH /NJS /NP >nul
+if not exist dist\wallpapers\*.mp4 echo FAILED: no videos in wallpapers\& exit /b 1
+
 echo.
 echo   dist\ is ready.
 endlocal
+REM robocopy answers 1 when it copied something
+exit /b 0

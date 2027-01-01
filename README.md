@@ -21,7 +21,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/discover.png" alt="Stillframe's Discover page with animated scenes" width="860">
+  <img src="docs/assets/discover.png" alt="Stillframe's Discover page with the built-in wallpapers" width="860">
 </p>
 
 Stillframe plays videos, images, GIFs, animated scenes and web pages behind your desktop icons, on every screen. The moment a game goes fullscreen, it unloads them completely, so the game gets your whole CPU and GPU. It also makes the taskbar see-through, so the wallpaper shows from edge to edge.
@@ -39,13 +39,14 @@ Stillframe plays videos, images, GIFs, animated scenes and web pages behind your
 | | |
 |---|---|
 | **Any wallpaper** | Videos (MP4, MKV, WebM, MOV, WMV, AVI), images, GIFs and web pages. Drag them in, or search thousands of free HD videos from Pexels inside the app. |
-| **Animated scenes** | Thirteen original scenes, each a few kilobytes: Aurora, Black hole, Deep space, Dusk ocean, Firefly forest, Lava lamp, Misty peaks, Night city, Pulse ring, Rainy window, Silk, Snowy night and Synthwave. Some react to the music playing on your PC, and some follow your mouse. |
+| **Built-in wallpapers** | Four original loops, modelled, lit and rendered in Blender: Ferrofluid, Fluted glass, Raked sand and Satin. |
+| **Your own scenes** | Write a small shader and use it as a wallpaper. It can react to the music playing on your PC or follow your mouse. |
 | **Every screen** | A different wallpaper per monitor, one on all of them, or one stretched across all of them. |
 | **Playlists** | Change the wallpaper every few minutes, or by time of day. |
 | **App rules** | While a chosen app is in front, free everything, pause, or switch wallpaper. Handy for windowed games, OBS and video editors. |
 | **Taskbar** | Clear, acrylic, blur, tinted or the Windows default. Any edge, icons on the left or centred, the day on the clock, and an optional compact tray. |
 | **Optimize** | One click makes a lighter copy of a heavy video, sized for your screen. Your original file isn't touched. |
-| **Mouse pointers** | Five pointer styles in any colour, or your own `.cur` and `.ani` files. One click brings your old pointers back. |
+| **Mouse pointers** | Glass, chrome, pearl, clay, neon, pixel, solid and dark pointers in any colour, or your own `.cur` and `.ani` files. One click brings your old pointers back. |
 | **Windows colours** | If you turn it on, the Windows accent colour follows your wallpaper. |
 | **Look and playback** | Per-wallpaper fit, speed, volume, brightness and saturation, applied live as you drag. |
 
@@ -63,7 +64,7 @@ Stillframe plays videos, images, GIFs, animated scenes and web pages behind your
 | On battery or battery saver | Pauses |
 | PC locked or screen off | Pauses |
 
-Measured on a laptop: a 1080p video costs about 6 to 8% of one CPU core and about 15% GPU (hardware decoding). The built-in scenes cost under 1% CPU and 6 to 19% of an Intel integrated GPU at 2560 × 1600. While paused or unloaded, the cost is 0%, and an unloaded player uses about 8 MB of RAM.
+Measured on a laptop: a 1080p video costs about 6 to 8% of one CPU core and about 15% GPU (hardware decoding). The built-in wallpapers cost under 1% of the whole CPU and 14 to 16% of an Intel integrated GPU at 2560 × 1600. While paused or unloaded, the cost is 0%, and an unloaded player uses about 8 MB of RAM.
 
 ## Install
 
