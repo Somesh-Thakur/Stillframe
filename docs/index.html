@@ -34,31 +34,33 @@
 
 <main>
   <section class="desk" id="desk">
-    <div class="stage">
+    <div class="stage" id="stage">
       <div class="monitor" id="monitor">
         <video data-wall="ferrofluid" poster="assets/ferrofluid.webp" muted loop playsinline preload="none" aria-hidden="true" tabindex="-1" class=on><source src="assets/ferrofluid.mp4" type="video/mp4"></video>
         <video data-wall="fluted-glass" poster="assets/fluted-glass.webp" muted loop playsinline preload="none" aria-hidden="true" tabindex="-1"><source src="assets/fluted-glass.mp4" type="video/mp4"></video>
         <video data-wall="raked-sand" poster="assets/raked-sand.webp" muted loop playsinline preload="none" aria-hidden="true" tabindex="-1"><source src="assets/raked-sand.mp4" type="video/mp4"></video>
         <video data-wall="satin" poster="assets/satin.webp" muted loop playsinline preload="none" aria-hidden="true" tabindex="-1"><source src="assets/satin.mp4" type="video/mp4"></video>
+        <canvas id="frame" width="1600" height="1000" aria-hidden="true"></canvas>
         <img class="window" src="assets/app-pointers.webp" alt="" width="1872" height="1090">
         <div class="game" aria-hidden="true">Your game, fullscreen</div>
-        <div class="bar">
-          <span id="wall-name">Ferrofluid</span>
-          <div class="picks" role="group" aria-label="Choose a wallpaper">
-            <button type="button" data-pick="ferrofluid" aria-pressed="true" aria-label="Ferrofluid" title="Ferrofluid"><img src="assets/wallpaper-ferrofluid.jpg" alt="" width="64" height="40"></button>
-            <button type="button" data-pick="fluted-glass" aria-pressed="false" aria-label="Fluted glass" title="Fluted glass"><img src="assets/wallpaper-fluted-glass.jpg" alt="" width="64" height="40"></button>
-            <button type="button" data-pick="raked-sand" aria-pressed="false" aria-label="Raked sand" title="Raked sand"><img src="assets/wallpaper-raked-sand.jpg" alt="" width="64" height="40"></button>
-            <button type="button" data-pick="satin" aria-pressed="false" aria-label="Satin" title="Satin"><img src="assets/wallpaper-satin.jpg" alt="" width="64" height="40"></button>
-          </div>
-          <button type="button" class="pause" id="pause" aria-label="Pause the wallpaper"></button>
-          <time id="clock"></time>
-        </div>
       </div>
-      <p class="reading"><b id="state">Playing</b> <span id="cost">0.0% CPU, 16% GPU</span></p>
+      <div class="scrim" id="scrim"></div>
+      <div class="bar" id="bar">
+        <span id="wall-name">Ferrofluid</span>
+        <div class="picks" role="group" aria-label="Choose a wallpaper">
+          <button type="button" data-pick="ferrofluid" aria-pressed="true" aria-label="Ferrofluid" title="Ferrofluid"><img src="assets/wallpaper-ferrofluid.jpg" alt="" width="64" height="40"></button>
+          <button type="button" data-pick="fluted-glass" aria-pressed="false" aria-label="Fluted glass" title="Fluted glass"><img src="assets/wallpaper-fluted-glass.jpg" alt="" width="64" height="40"></button>
+          <button type="button" data-pick="raked-sand" aria-pressed="false" aria-label="Raked sand" title="Raked sand"><img src="assets/wallpaper-raked-sand.jpg" alt="" width="64" height="40"></button>
+          <button type="button" data-pick="satin" aria-pressed="false" aria-label="Satin" title="Satin"><img src="assets/wallpaper-satin.jpg" alt="" width="64" height="40"></button>
+        </div>
+        <button type="button" class="pause" id="pause" aria-label="Pause the wallpaper"></button>
+        <time id="clock"></time>
+      </div>
+      <p class="reading" id="reading"><b id="state">Playing</b> <span id="cost">0.0% CPU, 16% GPU</span></p>
     </div>
 
     <div class="track">
-      <div class="panel hero">
+      <div class="panel hero" id="hero">
         <h1>Your desktop moves.<br>Your game gets everything.</h1>
         <p class="lede">Stillframe is a free live wallpaper app for Windows 11. It plays while you can see it, and unloads the moment a game starts.</p>
         <div class="actions">
@@ -97,7 +99,7 @@
   <section id="pointers" class="pointers">
     <div class="pointers-copy">
       <h2>A pointer to go with it</h2>
-      <p class="with-mouse">Move your mouse around here. That's the real glass pointer from the app. Pick another to try it.</p>
+      <p class="with-mouse">Move your mouse around here. That's a real pointer from the app. Pick another to try it.</p>
       <p class="with-touch">Eight styles for your mouse, in any colour.</p>
       <p>Windows draws the pointer itself, so it costs nothing. Your old one comes back with one click.</p>
     </div>
@@ -134,7 +136,7 @@
 </main>
 
 <footer>
-  <p>Stillframe is made by <a href="https://someshthakur.tech">Somesh Thakur</a>. Videos in Discover come from <a href="https://www.pexels.com">Pexels</a>.</p>
+  <p>Stillframe is made by <a href="https://someshthakur.tech">Somesh Thakur</a>. Videos in the Pexels tab come from <a href="https://www.pexels.com">Pexels</a>.</p>
   <p><a href="https://github.com/Somesh-Thakur/Stillframe">Source code</a> <a href="https://github.com/Somesh-Thakur/Stillframe/releases">All releases</a> <a href="https://github.com/Somesh-Thakur/Stillframe/issues">Report a problem</a></p>
 </footer>
 
@@ -157,7 +159,7 @@
   <p class="fine">Real screenshots of the Stillframe installer. Windows uses your accent colour, so yours may be blue or another colour.</p>
 
   <details><summary>My browser won't keep the file</summary><p>Open the browser's download list, find Stillframe-Setup.exe and choose Keep.</p></details>
-  <details><summary>There's no Run anyway button</summary><p>Smart App Control may be on, or your school or workplace manages the PC. Don't turn your protection off for Stillframe. Wait for a signed version instead.</p></details>
+  <details><summary>There's no Run anyway button</summary><p>Smart App Control may be on, or your school or workplace manages the PC. Don't turn your protection off for Stillframe. It can't be installed on that PC for now.</p></details>
   <details><summary>How do I know the file is the real one?</summary><p>Only run a copy from this site or <a href="https://github.com/Somesh-Thakur/Stillframe/releases/latest">our GitHub release page</a>. To check yours, run <code>Get-FileHash .\Stillframe-Setup.exe</code> in PowerShell and compare the result with the SHA256 on that page. <a href="https://github.com/Somesh-Thakur/Stillframe">All the code is public</a> too.</p></details>
 </dialog>
 
