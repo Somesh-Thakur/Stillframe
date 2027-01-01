@@ -89,10 +89,37 @@ public sealed class PexelsVideo
     public string Info => $"{Width} × {Height}  ·  {TimeSpan.FromSeconds(Duration):m\\:ss}";
 }
 
+public static class Net
+{
+    public static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(30) };
+
+    /// Download over HTTPS to a .part file, reporting progress 0..1, then rename it to its real name.
+    public static async Task SaveAsync(Uri uri, string path, IProgress<double> progress, CancellationToken ct)
+    {
+        if (uri.Scheme != Uri.UriSchemeHttps) throw new InvalidOperationException("Only HTTPS downloads are allowed.");
+        using var res = await Http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, ct);
+        res.EnsureSuccessStatusCode();
+        long total = res.Content.Headers.ContentLength ?? 0;
+        var tmp = path + ".part";
+        await using (var src = await res.Content.ReadAsStreamAsync(ct))
+        await using (var dst = File.Create(tmp))
+        {
+            var buf = new byte[81920];
+            long done = 0;
+            int n;
+            while ((n = await src.ReadAsync(buf, ct)) > 0)
+            {
+                await dst.WriteAsync(buf.AsMemory(0, n), ct);
+                done += n;
+                if (total > 0) progress.Report((double)done / total);
+            }
+        }
+        File.Move(tmp, path, true);
+    }
+}
+
 public static class Pexels
 {
-    static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(30) };
-
     /// Popular landscape videos, or a search. Returns null when the key is wrong.
     public static async Task<List<PexelsVideo>?> SearchAsync(string key, string? query, int page = 1)
     {
@@ -101,7 +128,7 @@ public static class Pexels
             : $"https://api.pexels.com/videos/search?per_page=24&page={page}&orientation=landscape&query={Uri.EscapeDataString(query.Trim())}";
         using var req = new HttpRequestMessage(HttpMethod.Get, url);
         req.Headers.TryAddWithoutValidation("Authorization", key);
-        using var res = await Http.SendAsync(req);
+        using var res = await Net.Http.SendAsync(req);
         if (res.StatusCode == System.Net.HttpStatusCode.Unauthorized || res.StatusCode == System.Net.HttpStatusCode.Forbidden) return null;
         res.EnsureSuccessStatusCode();
         using var doc = JsonDocument.Parse(await res.Content.ReadAsStringAsync());
@@ -150,26 +177,7 @@ public static class Pexels
         Directory.CreateDirectory(dir);
         var path = Path.Combine(dir, $"pexels-{v.Id}.mp4");
         if (File.Exists(path)) return path;
-        var uri = new Uri(v.FileUrl);
-        if (uri.Scheme != Uri.UriSchemeHttps) throw new InvalidOperationException("Only HTTPS downloads are allowed.");
-        using var res = await Http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, ct);
-        res.EnsureSuccessStatusCode();
-        long total = res.Content.Headers.ContentLength ?? 0;
-        var tmp = path + ".part";
-        await using (var src = await res.Content.ReadAsStreamAsync(ct))
-        await using (var dst = File.Create(tmp))
-        {
-            var buf = new byte[81920];
-            long done = 0;
-            int n;
-            while ((n = await src.ReadAsync(buf, ct)) > 0)
-            {
-                await dst.WriteAsync(buf.AsMemory(0, n), ct);
-                done += n;
-                if (total > 0) progress.Report((double)done / total);
-            }
-        }
-        File.Move(tmp, path, true);
+        await Net.SaveAsync(new Uri(v.FileUrl), path, progress, ct);
         return path;
     }
 }

@@ -60,6 +60,15 @@ public sealed partial class SettingsPage : Page
         else k.DeleteValue("Stillframe", false);
     }
 
+    async void UpdateCheck_Click(object sender, RoutedEventArgs e)
+    {
+        if (App.Window == null) return;
+        UpdateCheck.IsEnabled = false;
+        AboutHint.Text = "Checking…";
+        AboutHint.Text = await App.Window.CheckForUpdateAsync();
+        UpdateCheck.IsEnabled = true;
+    }
+
     void DataFolder_Click(object sender, RoutedEventArgs e) =>
         System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(S.DataDir) { UseShellExecute = true });
 

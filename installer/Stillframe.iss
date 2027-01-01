@@ -2,7 +2,7 @@
 ; Per-user install: no admin rights needed.
 
 #define AppName "Stillframe"
-#define AppVersion "1.4.3"
+#define AppVersion "1.5.0"
 #define AppExe "Stillframe.exe"
 
 [Setup]
@@ -72,6 +72,8 @@ Root: HKCU; Subkey: "Software\Classes\.webm\OpenWithList\{#AppExe}"; ValueType: 
 Filename: "{app}\{#AppExe}"; Description: "Start Stillframe now"; Flags: postinstall nowait skipifsilent
 ; A silent update (winget upgrade) closed a running Stillframe: bring the wallpaper back
 Filename: "{app}\{#AppExe}"; Parameters: "--minimized"; Flags: nowait skipifnotsilent; Check: WasRunning
+; The Update button in the app passes /REOPEN=1: open the window again on the new version
+Filename: "{app}\{#AppExe}"; Flags: nowait skipifnotsilent; Check: Reopen
 
 [UninstallRun]
 ; Close Stillframe (your normal wallpaper comes back) and remove its autostart entry.
@@ -92,9 +94,14 @@ Type: files; Name: "{localappdata}\Ledge\notice.txt"
 var
   PlayerWasRunning: Boolean;
 
+function Reopen: Boolean;
+begin
+  Result := ExpandConstant('{param:REOPEN|0}') = '1';
+end;
+
 function WasRunning: Boolean;
 begin
-  Result := PlayerWasRunning;
+  Result := PlayerWasRunning and not Reopen;
 end;
 
 // Close a running Stillframe the normal way before replacing its files.

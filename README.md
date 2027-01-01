@@ -72,14 +72,14 @@ Measured on a laptop: a 1080p video costs about 6 to 8% of one CPU core and abou
 winget install SomeshThakur.Stillframe
 ```
 
-> **"Windows protected your PC"?** The installer isn't code-signed yet, so SmartScreen warns about it until enough people have downloaded it. Click **More info**, then **Run anyway**. [SIGNING.md](SIGNING.md) explains the plan to remove the warning.
+> **"Windows protected your PC"?** The installer isn't code-signed yet, so SmartScreen warns about it until enough people have downloaded it. Click **More info**, then **Run anyway**. [SIGNING.md](SIGNING.md) explains the plan to remove the warning. You only see it once: later versions install from the **Update** button in the app.
 
 To uninstall, go to *Settings > Apps > Installed apps > Stillframe > Uninstall*. Your normal wallpaper and taskbar come back.
 
 ## Safety and privacy
 
 - **No admin rights.** It installs and runs as your user.
-- **No background internet.** The player never goes online, and there's no telemetry. The app window connects only to Pexels when you browse videos there, or to a web page you chose as a wallpaper.
+- **No background internet.** The player never goes online, and there's no telemetry. The app window asks GitHub for a newer version when you open it, and connects to Pexels when you browse videos there. A web wallpaper loads the page you chose.
 - **Locked-down web wallpapers.** They can't open pop-ups, download files, launch other apps, or use your camera, microphone or location.
 - **Music stays local.** Music-reactive scenes read your PC's sound output only while they're on screen. The sound is turned into 16 volume levels in memory and never recorded or sent anywhere.
 - **The taskbar add-on is contained.** To style the taskbar, a small add-on runs inside Explorer. If it ever hits an error, it stops instead of crashing Explorer. If Explorer restarts twice right after it loads, it switches itself off for that Windows build. Turning the taskbar option off puts the normal taskbar back.

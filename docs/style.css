@@ -153,6 +153,33 @@ pre {
 }
 code { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 0.98rem; color: var(--cream); }
 
+.btn.small { padding: 0.5rem 0.9rem; font-size: 0.95rem; }
+
+/* ---------- SmartScreen explainer ---------- */
+dialog {
+  width: min(860px, calc(100vw - 2rem)); max-height: calc(100dvh - 2rem); overflow-y: auto;
+  padding: clamp(1.25rem, 4vw, 2.25rem); border: 1px solid var(--line); border-radius: 16px;
+  background: var(--dusk-2); color: var(--cream);
+}
+dialog::backdrop { background: rgba(10, 9, 22, 0.75); }
+dialog h2 { font-size: clamp(1.5rem, 3vw, 2rem); }
+dialog p { max-width: none; color: var(--cream-dim); }
+dialog .started { color: var(--ember); font-weight: 700; margin-bottom: 0.5rem; }
+.ss-steps { list-style: none; padding: 0; margin: 1.25rem 0 0.75rem; display: grid; grid-template-columns: 1fr 1fr; gap: 1.25rem; }
+.ss-steps li { display: flex; flex-direction: column; }
+.ss-steps p { margin-bottom: 0.5rem; color: var(--cream); }
+/* Drawn to look like the real message, in Windows' own font and blue */
+.ss {
+  flex: 1; display: flex; flex-direction: column; gap: 0.7rem; min-height: 250px;
+  padding: 1.1rem 1.2rem; background: #0a5fb4; color: #fff;
+  font: 400 0.82rem/1.45 "Segoe UI", system-ui, sans-serif;
+}
+.ss b { font-size: 1.2rem; font-weight: 400; }
+.ss-buttons { margin-top: auto; display: flex; justify-content: flex-end; gap: 0.5rem; }
+.ss-buttons i { font-style: normal; padding: 0.3rem 0.9rem; border: 2px solid #fff; }
+.ss .ring { outline: 3px solid #ffd23f; outline-offset: 4px; border-radius: 2px; }
+.ss u.ring { padding: 0 0.15rem; }
+
 /* ---------- faq ---------- */
 .faq { background: var(--dusk-2); }
 .faq details { border-top: 1px solid var(--line); max-width: 760px; }
@@ -174,4 +201,6 @@ footer p:last-child { display: flex; flex-wrap: wrap; gap: 1.5rem; }
 }
 @media (max-width: 560px) {
   .top nav a:not(:last-child) { display: none; }
+  .ss-steps { grid-template-columns: 1fr; }
+  .ss { min-height: 0; }
 }

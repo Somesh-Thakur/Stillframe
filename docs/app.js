@@ -78,3 +78,13 @@ void main(){
 
   update();
 })();
+
+// Explain the SmartScreen warning when a download starts (the download itself carries on as normal).
+(() => {
+  const dialog = document.getElementById('warning');
+  const started = document.getElementById('started');
+  const show = (downloading) => { started.hidden = !downloading; dialog.showModal(); dialog.scrollTop = 0; };
+  document.querySelectorAll('[data-download]').forEach((a) => a.addEventListener('click', () => show(true)));
+  document.getElementById('show-warning').addEventListener('click', () => show(false));
+  dialog.addEventListener('click', (e) => { if (e.target === dialog) dialog.close(); });
+})();

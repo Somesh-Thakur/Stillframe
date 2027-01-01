@@ -91,9 +91,10 @@
                 <Image x:Name="AboutIcon" Width="28" Height="28" />
                 <StackPanel Grid.Column="1" VerticalAlignment="Center">
                     <TextBlock x:Name="VersionText" Style="{StaticResource RowTitle}" />
-                    <TextBlock Text="No telemetry, no network access, never loads anything into Explorer." Style="{StaticResource RowHint}" />
+                    <TextBlock x:Name="AboutHint" Text="No ads, no accounts, no telemetry. Asks GitHub for a newer version when you open this window." Style="{StaticResource RowHint}" />
                 </StackPanel>
                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <Button x:Name="UpdateCheck" Content="Check for updates" Click="UpdateCheck_Click" />
                     <Button Content="Open data folder" Click="DataFolder_Click" />
                     <Button Content="Quit Stillframe" Click="Quit_Click" />
                 </StackPanel>

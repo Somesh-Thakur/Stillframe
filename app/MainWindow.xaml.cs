@@ -45,6 +45,7 @@ public sealed partial class MainWindow : Window
         var startItem = Nav.MenuItems.OfType<NavigationViewItem>().FirstOrDefault(i => (i.Tag as string) == startPage);
         Nav.SelectedItem = startItem ?? Nav.MenuItems.OfType<NavigationViewItem>().First();
         Closed += (_, _) => _statusTimer.Stop();
+        _ = CheckForUpdateAsync();
         Activated += (_, e) =>
         {
             // Pick up changes made from the tray (pause) while the window was in the background.
@@ -57,6 +58,39 @@ public sealed partial class MainWindow : Window
 
     void Minimize_Click(object sender, RoutedEventArgs e) =>
         ShowWindow(WinRT.Interop.WindowNative.GetWindowHandle(this), 6 /* SW_MINIMIZE */);
+
+    Update? _update;
+
+    /// Shows the Update button when there's a newer version. Returns what happened, for the Settings page.
+    public async Task<string> CheckForUpdateAsync()
+    {
+        try { _update = await Updater.CheckAsync(); }
+        catch (Exception) { return "Couldn't check for updates. Are you online?"; }
+        if (_update == null) return "You have the latest version.";
+        UpdateButton.Content = $"Update to {_update.Version}";
+        UpdateNotes.NavigateUri = new Uri(_update.PageUrl);
+        UpdatePanel.Visibility = Visibility.Visible;
+        return $"Version {_update.Version} is ready. Click Update at the bottom of the window.";
+    }
+
+    async void Update_Click(object sender, RoutedEventArgs e)
+    {
+        if (_update == null) return;
+        UpdateButton.IsEnabled = false;
+        UpdateError.Text = "";
+        try
+        {
+            await Updater.InstallAsync(_update, new Progress<double>(p => UpdateButton.Content = p < 1 ? $"Downloading {p * 100:0}%" : "Installing…"));
+            Close();   // the installer opens Stillframe again when it's done
+        }
+        catch (Exception ex)
+        {
+            App.LogCrash(ex);
+            UpdateError.Text = "The update didn't work. Try again, or get it from What's new.";
+            UpdateButton.Content = $"Update to {_update.Version}";
+            UpdateButton.IsEnabled = true;
+        }
+    }
 
     void Nav_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {

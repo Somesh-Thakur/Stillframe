@@ -37,7 +37,7 @@
       <h1>Your desktop moves.<br>Your game gets everything.</h1>
       <p class="lede">Stillframe plays videos, animated scenes and web pages as your Windows wallpaper. The moment a game goes fullscreen, it unloads completely and hands back every bit of CPU and GPU.</p>
       <div class="actions">
-        <a class="btn primary" href="https://github.com/Somesh-Thakur/Stillframe/releases/latest/download/Stillframe-Setup.exe">Download for Windows</a>
+        <a class="btn primary" href="https://github.com/Somesh-Thakur/Stillframe/releases/latest/download/Stillframe-Setup.exe" data-download>Download for Windows</a>
         <a class="btn" href="#install">Install with winget</a>
       </div>
       <p class="fine">Free and open source. Windows 11, 64-bit. 67 MB.</p>
@@ -129,15 +129,16 @@
     <ol class="steps">
       <li>
         <h3>Download the installer</h3>
-        <p><a href="https://github.com/Somesh-Thakur/Stillframe/releases/latest/download/Stillframe-Setup.exe">Stillframe-Setup.exe</a> installs for your account only and doesn't need admin rights.</p>
+        <p><a href="https://github.com/Somesh-Thakur/Stillframe/releases/latest/download/Stillframe-Setup.exe" data-download>Stillframe-Setup.exe</a> installs for your account only and doesn't need admin rights.</p>
       </li>
       <li>
         <h3>Get past the blue warning, once</h3>
-        <p>Windows SmartScreen warns about apps it hasn't seen many downloads of yet. Click <strong>More info</strong>, then <strong>Run anyway</strong>. The warning goes away as more people install Stillframe.</p>
+        <p>Windows SmartScreen warns about apps it hasn't seen many downloads of yet. Click <strong>More info</strong>, then <strong>Run anyway</strong>.</p>
+        <button class="btn small" id="show-warning" type="button">See what it looks like</button>
       </li>
       <li>
         <h3>Pick a wallpaper</h3>
-        <p>Open Discover, add a scene, and it starts playing straight away.</p>
+        <p>Open Discover, add a scene, and it starts playing straight away. New versions install from an Update button in the app.</p>
       </li>
     </ol>
     <div class="winget">
@@ -151,6 +152,7 @@
     <details><summary>Is it really free?</summary><p>Yes. Stillframe is free and open source under the MIT license. There are no ads, accounts or tracking.</p></details>
     <details><summary>Will it lower my FPS?</summary><p>Not in fullscreen games: Stillframe unloads before your game draws its first frame. In windowed games, add an app rule to free everything while that game is in front.</p></details>
     <details><summary>Is it safe?</summary><p>The installer is scanned by Microsoft Defender before every release, and all the code is public on GitHub. Web wallpapers can't open pop-ups, download files, open other apps or ask for your camera, microphone or location.</p></details>
+    <details><summary>How do I get new versions?</summary><p>Open Stillframe. When there's a newer version, an Update button appears at the bottom of the window. One click downloads it, checks it and restarts Stillframe. Your wallpapers and settings stay as they are.</p></details>
     <details><summary>How do I uninstall it?</summary><p>Settings, Apps, Installed apps, Stillframe, Uninstall. Your normal wallpaper and taskbar come back.</p></details>
   </section>
 </main>
@@ -159,6 +161,37 @@
   <p>Stillframe is made by <a href="https://someshthakur.tech">Somesh Thakur</a>. Videos in Discover come from <a href="https://www.pexels.com">Pexels</a>.</p>
   <p><a href="https://github.com/Somesh-Thakur/Stillframe">Source code</a> <a href="https://github.com/Somesh-Thakur/Stillframe/releases">All releases</a> <a href="https://github.com/Somesh-Thakur/Stillframe/issues">Report a problem</a></p>
 </footer>
+
+<dialog id="warning" aria-labelledby="warning-title">
+  <p class="started" id="started" hidden>Your download has started.</p>
+  <h2 id="warning-title">Windows will warn you about this file</h2>
+  <p>That's expected. SmartScreen warns about any app it doesn't recognise yet. Stillframe is new and doesn't have a paid signing certificate, so Windows is saying "I don't know this app", not "I found a virus".</p>
+
+  <ol class="ss-steps">
+    <li>
+      <p>Click <strong>More info</strong></p>
+      <div class="ss" role="img" aria-label="The blue Windows message: Windows protected your PC. The More info link is circled.">
+        <b>Windows protected your PC</b>
+        <span>Microsoft Defender SmartScreen prevented an unrecognized app from starting. Running this app might put your PC at risk.</span>
+        <span><u class="ring">More info</u></span>
+        <span class="ss-buttons"><i>Don't run</i></span>
+      </div>
+    </li>
+    <li>
+      <p>Then click <strong>Run anyway</strong></p>
+      <div class="ss" role="img" aria-label="The same message after clicking More info. It shows the app Stillframe-Setup.exe and an unknown publisher. The Run anyway button is circled.">
+        <b>Windows protected your PC</b>
+        <span>Microsoft Defender SmartScreen prevented an unrecognized app from starting. Running this app might put your PC at risk.</span>
+        <span>App: Stillframe-Setup.exe<br>Publisher: Unknown publisher</span>
+        <span class="ss-buttons"><i class="ring">Run anyway</i><i>Don't run</i></span>
+      </div>
+    </li>
+  </ol>
+  <p class="fine">Illustration. The message can look slightly different on your PC. Your browser may also ask whether to keep the file.</p>
+
+  <p>You don't have to take our word for it: <a href="https://github.com/Somesh-Thakur/Stillframe">the source code is public</a>, and the <a href="https://github.com/Somesh-Thakur/Stillframe/releases/latest">release page</a> lists the file's SHA-256 so you can check your copy. Only click Run anyway on a file you got from this site or from our GitHub page.</p>
+  <form method="dialog"><button class="btn primary">Got it</button></form>
+</dialog>
 
 <script src="app.js"></script>
 </body>
