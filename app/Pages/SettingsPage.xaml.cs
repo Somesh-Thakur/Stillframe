@@ -24,6 +24,16 @@ public sealed partial class SettingsPage : Page
         VersionText.Text = $"Stillframe {typeof(App).Assembly.GetName().Version?.ToString(3)}";
         AboutIcon.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "Stillframe.ico")));
         _loading = false;
+        // Paused from the tray while this page is open
+        Loaded += (_, _) => S.StatusChanged += ShowPaused;
+        Unloaded += (_, _) => S.StatusChanged -= ShowPaused;
+    }
+
+    void ShowPaused()
+    {
+        _loading = true;
+        PauseBox.IsOn = S.Settings.Paused;
+        _loading = false;
     }
 
     void Push()

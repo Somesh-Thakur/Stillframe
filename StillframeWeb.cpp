@@ -68,7 +68,7 @@ static void CreateWebView()
     SHGetFolderPathW(nullptr, CSIDL_LOCAL_APPDATA, nullptr, 0, local);
     std::wstring data = std::wstring(local) + L"\\Stillframe\\webview";
 
-    CreateCoreWebView2EnvironmentWithOptions(nullptr, data.c_str(), nullptr,
+    HRESULT started = CreateCoreWebView2EnvironmentWithOptions(nullptr, data.c_str(), nullptr,
         Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
             [](HRESULT hr, ICoreWebView2Environment* env) -> HRESULT {
                 if (FAILED(hr) || !env) { PostQuitMessage(1); return S_OK; }
@@ -112,6 +112,15 @@ static void CreateWebView()
                                     [](ICoreWebView2*, ICoreWebView2LaunchingExternalUriSchemeEventArgs* a) {
                                         a->put_Cancel(TRUE); return S_OK; }).Get(), &tok);
 
+                            // A crashed page reloads; a crashed browser ends this host, and the player says so.
+                            g_view->add_ProcessFailed(Callback<ICoreWebView2ProcessFailedEventHandler>(
+                                [](ICoreWebView2* view, ICoreWebView2ProcessFailedEventArgs* a) {
+                                    COREWEBVIEW2_PROCESS_FAILED_KIND kind = COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED;
+                                    a->get_ProcessFailedKind(&kind);
+                                    if (kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED) PostQuitMessage(1);
+                                    else if (kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED) view->Reload();
+                                    return S_OK; }).Get(), &tok);
+
                             SetMuted(g_muted);
                             FitToParent();
                             g_view->Navigate(g_url.c_str());
@@ -119,6 +128,7 @@ static void CreateWebView()
                         }).Get());
                 return S_OK;
             }).Get());
+    if (FAILED(started)) PostQuitMessage(1);   // no WebView2 Runtime: the callback never comes
 }
 
 static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM w, LPARAM l)
@@ -156,7 +166,7 @@ int WINAPI wWinMain(_In_ HINSTANCE hInst, _In_opt_ HINSTANCE, _In_ LPWSTR, _In_ 
     if (argv) LocalFree(argv);
     if (!g_parent || !IsWindow(g_parent) || g_url.empty()) return 2;
     // Only web addresses and local files.
-    if (g_url.rfind(L"https://", 0) != 0 && g_url.rfind(L"http://", 0) != 0 && g_url.rfind(L"file:///", 0) != 0) return 2;
+    if (g_url.rfind(L"https://", 0) != 0 && g_url.rfind(L"http://", 0) != 0 && g_url.rfind(L"file://", 0) != 0) return 2;
 
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;

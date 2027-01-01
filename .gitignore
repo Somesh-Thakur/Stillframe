@@ -23,3 +23,6 @@ StillframeWeb.exe
 
 # Local tool settings
 .claude/
+
+# Promo video renders
+brag-output*/

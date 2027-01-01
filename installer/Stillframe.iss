@@ -2,7 +2,7 @@
 ; Per-user install: no admin rights needed.
 
 #define AppName "Stillframe"
-#define AppVersion "1.4.2"
+#define AppVersion "1.4.3"
 #define AppExe "Stillframe.exe"
 
 [Setup]
@@ -70,6 +70,8 @@ Root: HKCU; Subkey: "Software\Classes\.webm\OpenWithList\{#AppExe}"; ValueType: 
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "Start Stillframe now"; Flags: postinstall nowait skipifsilent
+; A silent update (winget upgrade) closed a running Stillframe: bring the wallpaper back
+Filename: "{app}\{#AppExe}"; Parameters: "--minimized"; Flags: nowait skipifnotsilent; Check: WasRunning
 
 [UninstallRun]
 ; Close Stillframe (your normal wallpaper comes back) and remove its autostart entry.
@@ -87,11 +89,20 @@ Type: files; Name: "{localappdata}\Ledge\*.log"
 Type: files; Name: "{localappdata}\Ledge\notice.txt"
 
 [Code]
+var
+  PlayerWasRunning: Boolean;
+
+function WasRunning: Boolean;
+begin
+  Result := PlayerWasRunning;
+end;
+
 // Close a running Stillframe the normal way before replacing its files.
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ResultCode: Integer;
 begin
+  PlayerWasRunning := FindWindowByClassName('StillframeMain_v1') <> 0;
   if FileExists(ExpandConstant('{app}\{#AppExe}')) then
     Exec(ExpandConstant('{app}\{#AppExe}'), '--exit', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   // Close the app window too, so its files can be replaced.

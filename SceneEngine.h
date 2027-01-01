@@ -284,6 +284,27 @@ private:
     void Run()
     {
         if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return;
+        // Capture() returns when the sound device goes away or changes: wait a second, use the new one.
+        while (!m_stop)
+        {
+            Capture();
+            for (int i = 0; i < 20 && !m_stop; ++i) Sleep(50);
+        }
+        CoUninitialize();
+    }
+
+    static bool IsDefaultDevice(IMMDeviceEnumerator* en, IMMDevice* dev)
+    {
+        IMMDevice* now = nullptr; LPWSTR a = nullptr; LPWSTR b = nullptr;
+        bool same = SUCCEEDED(en->GetDefaultAudioEndpoint(eRender, eConsole, &now)) &&
+                    SUCCEEDED(now->GetId(&a)) && SUCCEEDED(dev->GetId(&b)) && !wcscmp(a, b);
+        CoTaskMemFree(a); CoTaskMemFree(b);
+        if (now) now->Release();
+        return same;
+    }
+
+    void Capture()
+    {
         IMMDeviceEnumerator* en = nullptr; IMMDevice* dev = nullptr; IAudioClient* client = nullptr;
         IAudioCaptureClient* cap = nullptr; WAVEFORMATEX* fmt = nullptr;
         HRESULT hr = S_OK;
@@ -302,11 +323,13 @@ private:
         std::vector<float> ring(N, 0.f);
         size_t head = 0;
         float peak = 0.05f;
-        while (ok && !m_stop)
+        for (int tick = 1; ok && !m_stop; ++tick)
         {
             Sleep(20);
+            if (tick % 100 == 0 && !IsDefaultDevice(en, dev)) break;   // about every 2 s: headphones swapped?
             UINT32 packet = 0;
-            while (SUCCEEDED(cap->GetNextPacketSize(&packet)) && packet > 0)
+            HRESULT next = S_OK;
+            while (SUCCEEDED(next = cap->GetNextPacketSize(&packet)) && packet > 0)
             {
                 ++m_packets;
                 BYTE* data = nullptr; UINT32 frames = 0; DWORD flags = 0;
@@ -331,6 +354,7 @@ private:
                 }
                 cap->ReleaseBuffer(frames);
             }
+            if (FAILED(next)) break;   // device unplugged
             Analyse(ring, head, rate, peak);
         }
         if (client) client->Stop();
@@ -339,7 +363,6 @@ private:
         if (client) client->Release();
         if (dev) dev->Release();
         if (en) en->Release();
-        CoUninitialize();
     }
 
     static const size_t N = 1024;

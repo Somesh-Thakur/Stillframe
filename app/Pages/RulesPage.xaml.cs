@@ -21,10 +21,11 @@ public sealed partial class RulesPage : Page
         InitializeComponent();
         RuleList.ItemsSource = S.Rules;
         _saveDebounce.Tick += (_, _) => { _saveDebounce.Stop(); S.Save(); };
-        S.Rules.CollectionChanged += (_, _) => UpdateEmpty();
-        UpdateEmpty();
+        Loaded += (_, _) => { S.Rules.CollectionChanged += Rules_Changed; UpdateEmpty(); };
+        Unloaded += (_, _) => S.Rules.CollectionChanged -= Rules_Changed;   // or every visit keeps an old page alive
     }
 
+    void Rules_Changed(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e) => UpdateEmpty();
     void UpdateEmpty() => NoRules.Visibility = S.Rules.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
     void Rule_Changed(object sender, SelectionChangedEventArgs e)

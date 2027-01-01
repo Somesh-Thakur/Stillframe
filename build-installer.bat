@@ -15,6 +15,7 @@ cd /d "%~dp0"
 call "%~dp0make-dist.bat" || exit /b 1
 
 set "ISCC=C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+if not exist "%ISCC%" set "ISCC=%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe"
 if not exist "%ISCC%" echo ERROR: Inno Setup 6 not found.& exit /b 1
 
 set "SIGNCMD="

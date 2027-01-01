@@ -278,9 +278,14 @@ public sealed partial class LibraryPage : Page
         if (await WebDialog.ShowAsync() != ContentDialogResult.Primary) return;
         var text = WebUrl.Text.Trim();
         if (text.Length == 0) return;
-        if (!text.StartsWith("http", StringComparison.OrdinalIgnoreCase) && !File.Exists(text)) text = "https://" + text;
-        if (text.StartsWith("http", StringComparison.OrdinalIgnoreCase) && !Uri.TryCreate(text, UriKind.Absolute, out _)) return;
-        var title = Uri.TryCreate(text, UriKind.Absolute, out var u) && u.Scheme.StartsWith("http") ? u.Host : System.IO.Path.GetFileNameWithoutExtension(text);
+        var title = System.IO.Path.GetFileNameWithoutExtension(text);
+        if (!File.Exists(text))
+        {
+            if (!text.Contains("://")) text = "https://" + text;
+            if (!Uri.TryCreate(text, UriKind.Absolute, out var u) || u.Scheme is not ("http" or "https")) return;
+            text = u.AbsoluteUri;
+            title = u.Host;
+        }
         var w = S.Import(text, title);
         S.Save();
         RebuildView();
@@ -361,6 +366,8 @@ public sealed partial class LibraryPage : Page
             options.Add(new TargetOption { Key = "*span*", Label = "Stretch across all screens" });
         }
         if (options.Count == 0) options.Add(new TargetOption { Key = "*all*", Label = "Your screen" });
+        // Runs every 2 seconds: leave an unchanged list alone, or it closes while you're choosing.
+        if (TargetBox.ItemsSource is List<TargetOption> shown && shown.Select(o => (o.Key, o.Label)).SequenceEqual(options.Select(o => (o.Key, o.Label)))) return;
         TargetBox.ItemsSource = options;
         TargetBox.SelectedItem = options.FirstOrDefault(o => o.Key == keep) ?? options.FirstOrDefault(o => screens.Any(s => s.Primary && s.Id == o.Key)) ?? options[0];
     }

@@ -18,6 +18,7 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <shlwapi.h>
 #include <wtsapi32.h>
 #include <dwmapi.h>
 #include <d3d11.h>
@@ -40,6 +41,7 @@
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
 #pragma comment(lib, "shell32.lib")
+#pragma comment(lib, "shlwapi.lib")
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "oleaut32.lib")
 #pragma comment(lib, "advapi32.lib")
@@ -198,6 +200,24 @@ static IniData ReadIni(const wchar_t* path)
     }
     fclose(f);
     return data;
+}
+
+// Write to a temporary file and swap it in, so a crash or a full disk never leaves half a library.
+static bool WriteIni(const std::wstring& path, const IniData& data)
+{
+    std::wstring tmp = path + L".player.tmp";
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, tmp.c_str(), L"w, ccs=UTF-8") != 0 || !f) return false;
+    for (auto& [sec, kv] : data)
+    {
+        if (sec.empty() && kv.empty()) continue;
+        if (!sec.empty()) fwprintf(f, L"[%s]\n", sec.c_str());
+        for (auto& [k, v] : kv) fwprintf(f, L"%s = %s\n", k.c_str(), v.c_str());
+        fwprintf(f, L"\n");
+    }
+    bool ok = !ferror(f);
+    ok = fclose(f) == 0 && ok;
+    return ok && MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING);
 }
 
 static std::wstring Get(const std::map<std::wstring, std::wstring>& m, const wchar_t* k)
@@ -930,9 +950,10 @@ static bool LaunchWebHost(Screen& s, const Wallpaper& w)
     std::wstring url = w.path;
     if (url.rfind(L"http", 0) != 0)
     {
-        // Local page -> file:/// URL
-        std::wstring u = L"file:///";
-        for (wchar_t c : w.path) u += (c == L'\\') ? L'/' : c;
+        // Local page -> file:/// URL (escapes #, % and spaces in folder names)
+        wchar_t u[2084];
+        DWORD n = _countof(u);
+        if (FAILED(UrlCreateFromPathW(w.path.c_str(), u, &n, 0))) return false;
         url = u;
     }
     // A quote would end the --url argument early and let the rest be read as other options.
@@ -1233,7 +1254,10 @@ static void RebuildScreens()
         return a.rc.left != b.rc.left ? a.rc.left < b.rc.left : a.rc.top < b.rc.top;
     });
 
-    std::vector<std::unique_ptr<Screen>> old = std::move(g_screens), ordered;
+    std::vector<std::unique_ptr<Screen>> old, ordered;
+    EnterCriticalSection(&g_lock);   // the render thread walks this list
+    old.swap(g_screens);
+    LeaveCriticalSection(&g_lock);
     for (size_t i = 0; i < found.size(); ++i)
     {
         std::unique_ptr<Screen> s;
@@ -1379,8 +1403,19 @@ static std::wstring ResolveWallpaper(Screen& s, const std::wstring& playlistId, 
 
 static void WriteStatus();
 
+static bool DeviceLost() { return g_d3d && FAILED(g_d3d->GetDeviceRemovedReason()); }
+
 static void Evaluate()
 {
+    // The graphics driver was updated, crashed or reset: start over on a fresh device.
+    if (DeviceLost())
+    {
+        for (Screen* s : ActiveScreens()) UnloadContent(*s);
+        EnterCriticalSection(&g_lock);
+        ReleaseD3D();
+        LeaveCriticalSection(&g_lock);
+    }
+
     // Per-app rule for the app in focus
     std::wstring exe = ForegroundExe();
     g_activeRule = nullptr;
@@ -1431,6 +1466,14 @@ static void Evaluate()
         auto wit = g_cfg.wallpapers.find(wid);
         const Wallpaper* w = wit == g_cfg.wallpapers.end() ? nullptr : &wit->second;
         if (w && s.failed && s.failedPath != w->path) s.failed = false;
+        // The web host quit by itself (WebView2 missing or crashed); not when Explorer took our window down.
+        if (s.webProc && IsWindow(s.wnd) && WaitForSingleObject(s.webProc, 0) == WAIT_OBJECT_0)
+        {
+            s.failed = true;
+            s.failedPath = s.wall.path;
+            UnloadContent(s);
+            ShowBalloon(L"Stillframe can't show that web page", L"It needs the Microsoft Edge WebView2 Runtime. Pick the wallpaper again to retry.");
+        }
 
         bool thisCovered = isSpan ? !covered.empty() : std::find(covered.begin(), covered.end(), s.mon) != covered.end();
         bool gameHere = fsMon && (g_cfg.freeAllScreens || isSpan || fsMon == s.mon);
@@ -1531,6 +1574,18 @@ static PDH_HCOUNTER g_pdhGpu = nullptr;
 static ULONGLONG    g_lastCpu100ns = 0, g_lastWall = 0;
 static double       g_nowCpu = 0, g_nowGpu = 0;
 static std::map<std::wstring, std::pair<double, double>> g_cost;   // id -> (cpu%, gpu%) smoothed
+
+static void LoadStats()
+{
+    wchar_t path[MAX_PATH];
+    _snwprintf_s(path, MAX_PATH, _TRUNCATE, L"%s\\stats.ini", g_dataDir);
+    for (auto& [section, kv] : ReadIni(path))
+        for (auto& [id, v] : kv)
+        {
+            double c = 0, g = 0;
+            if (section == L"cost" && swscanf_s(v.c_str(), L"%lf,%lf", &c, &g) == 2) g_cost[id] = { c, g };
+        }
+}
 
 static void SampleCost()
 {
@@ -1642,8 +1697,9 @@ static void WriteStatus()
 {
     wchar_t path[MAX_PATH];
     _snwprintf_s(path, MAX_PATH, _TRUNCATE, L"%s\\status.ini", g_dataDir);
+    std::wstring tmp = std::wstring(path) + L".tmp";   // swapped in at the end: the app never reads half a file
     FILE* f = nullptr;
-    if (_wfopen_s(&f, path, L"w, ccs=UTF-8") != 0 || !f) return;
+    if (_wfopen_s(&f, tmp.c_str(), L"w, ccs=UTF-8") != 0 || !f) return;
     float bands[16] = {}, bass = 0, level = 0;
     if (g_listener.Running()) g_listener.Read(bands, bass, level);
     fwprintf(f, L"[player]\nrunning = true\ngame = %s\nrule = %s\ncpu = %.2f\ngpu = %.2f\nspan = %s\nlistening = %s\naudio_level = %.3f\naudio_packets = %ld\naudio_max_sample = %.4f\naudio_silent_frames = %ld\naudio_error = 0x%08lX (step %d)\n",
@@ -1656,6 +1712,7 @@ static void WriteStatus()
             s->id.c_str(), s->number, s->primary ? L"true" : L"false", s->rc.left, s->rc.top, s->rc.right, s->rc.bottom,
             s->wallId.c_str(), StateName(s->state), s->failed ? L"true" : L"false");
     fclose(f);
+    MoveFileExW(tmp.c_str(), path, MOVEFILE_REPLACE_EXISTING);
 }
 
 // ===========================================================================
@@ -1680,19 +1737,12 @@ static void SetPausedInIni(bool paused)
 {
     // The window owns the file, but pausing from the tray must stick across restarts.
     IniData data = ReadIni(g_iniPath);
-    FILE* f = nullptr;
-    if (_wfopen_s(&f, g_iniPath, L"w, ccs=UTF-8") != 0 || !f) return;
-    bool wroteSettings = false;
-    for (auto& [sec, kv] : data)
-    {
-        if (sec.empty() && kv.empty()) continue;
-        if (!sec.empty()) fwprintf(f, L"[%s]\n", sec.c_str());
-        if (Lower(sec) == L"settings") { kv[L"paused"] = paused ? L"true" : L"false"; wroteSettings = true; }
-        for (auto& [k, v] : kv) fwprintf(f, L"%s = %s\n", k.c_str(), v.c_str());
-        fwprintf(f, L"\n");
-    }
-    if (!wroteSettings) fwprintf(f, L"[settings]\npaused = %s\n", paused ? L"true" : L"false");
-    fclose(f);
+    if (data.empty() && FileExists(g_iniPath)) return;   // unreadable right now: never overwrite the library
+    const wchar_t* value = paused ? L"true" : L"false";
+    bool found = false;
+    for (auto& [sec, kv] : data) if (Lower(sec) == L"settings") { kv[L"paused"] = value; found = true; }
+    if (!found) data.push_back({ L"settings", { { L"paused", value } } });
+    WriteIni(g_iniPath, data);
 }
 
 // ===========================================================================
@@ -1771,6 +1821,7 @@ static void StopTaskbarEngine()
 static void AddToLibraryOnMainScreen(const std::wstring& path)
 {
     IniData data = ReadIni(g_iniPath);
+    if (data.empty() && FileExists(g_iniPath)) return;   // unreadable right now: never overwrite the library
     std::wstring id;
     for (auto& [sec, kv] : data)
         if (Lower(sec).rfind(L"wallpaper ", 0) == 0 && _wcsicmp(Get(kv, L"path").c_str(), path.c_str()) == 0) id = Trim(sec.substr(10));
@@ -1792,16 +1843,7 @@ static void AddToLibraryOnMainScreen(const std::wstring& path)
         if (Lower(sec) == L"settings") { kv.erase(L"span"); kv.erase(L"span_playlist"); kv[L"paused"] = L"false"; }
     }
     if (!found) data.push_back({ screenSec, { { L"wallpaper", id } } });
-    FILE* f = nullptr;
-    if (_wfopen_s(&f, g_iniPath, L"w, ccs=UTF-8") != 0 || !f) return;
-    for (auto& [sec, kv] : data)
-    {
-        if (sec.empty() && kv.empty()) continue;
-        if (!sec.empty()) fwprintf(f, L"[%s]\n", sec.c_str());
-        for (auto& [k, v] : kv) fwprintf(f, L"%s = %s\n", k.c_str(), v.c_str());
-        fwprintf(f, L"\n");
-    }
-    fclose(f);
+    WriteIni(g_iniPath, data);
 }
 
 enum { IDM_OPEN = 1, IDM_PAUSE, IDM_QUIT };
@@ -1864,7 +1906,8 @@ static LRESULT CALLBACK MainWndProc(HWND h, UINT msg, WPARAM w, LPARAM l)
     {
         LoadConfig();
         for (Screen* s : ActiveScreens()) s->failed = false;
-        if (!g_cfg.measure.empty() && g_cfg.measure != g_measureDoneFor) StartMeasuring(g_cfg.measure);
+        if (g_cfg.measure.empty()) g_measureDoneFor.clear();   // the app has its answer: "Measure again" may ask anew
+        else if (g_cfg.measure != g_measureDoneFor) StartMeasuring(g_cfg.measure);
         Evaluate();
         SyncTaskbarEngine();
         return 0;
@@ -1899,6 +1942,7 @@ static LRESULT CALLBACK MainWndProc(HWND h, UINT msg, WPARAM w, LPARAM l)
     case WM_SF_ERROR:
         if (Screen* s = ScreenBySerial(static_cast<UINT>(w)))
         {
+            if (DeviceLost()) { Evaluate(); return 0; }   // not the video's fault
             wchar_t text[256];
             _snwprintf_s(text, _countof(text), _TRUNCATE, L"Windows couldn't play %s (error 0x%08X). Try an MP4 (H.264 or H.265).",
                 FileNameOf(s->wall.path).c_str(), static_cast<unsigned>(l));
@@ -2144,6 +2188,7 @@ int WINAPI wWinMain(_In_ HINSTANCE hInst, _In_opt_ HINSTANCE, _In_ LPWSTR cmdLin
     RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN_KEY, L"Lull");
     MigrateOldConfig(local);
     LoadConfig();
+    LoadStats();
 
     g_wmTaskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
     g_wmReload = RegisterWindowMessageW(L"Stillframe.Reload");

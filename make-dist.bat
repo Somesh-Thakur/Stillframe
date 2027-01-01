@@ -7,19 +7,12 @@ cd /d "%~dp0"
 
 call "%~dp0build.bat" analyze || exit /b 1
 
-set "MSBUILD="
-for %%P in (
-    "C:\Program Files\Microsoft Visual Studio\18\Community\MSBuild\Current\Bin\amd64\MSBuild.exe"
-    "C:\Program Files\Microsoft Visual Studio\2022\Community\MSBuild\Current\Bin\amd64\MSBuild.exe"
-) do if exist %%P set "MSBUILD=%%~P"
-if not defined MSBUILD (
-    echo ERROR: MSBuild from Visual Studio not found.
-    exit /b 1
-)
+set "DOTNET=%ProgramFiles%\dotnet\dotnet.exe"
+if not exist "%DOTNET%" echo ERROR: .NET 10 SDK not found. Get it with: winget install Microsoft.DotNet.SDK.10& exit /b 1
 
 if exist dist rmdir /s /q dist
 mkdir dist
-"%MSBUILD%" app\StillframeApp.csproj /restore /p:Configuration=Release /p:Platform=x64 /v:m /nologo || exit /b 1
+"%DOTNET%" build app\StillframeApp.csproj -c Release -p:Platform=x64 -v:m --nologo || exit /b 1
 REM The regular build output is already self-contained; Publish drops the .xbf/.pri files
 REM that unpackaged WinUI needs, so copy the build output instead.
 robocopy "app\bin\x64\Release\net10.0-windows10.0.22621.0\win-x64" "dist\app" /E /NFL /NDL /NJH /NJS /NP >nul

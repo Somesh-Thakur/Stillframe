@@ -62,7 +62,7 @@ public static class Ini
             if (s.Values.Count == 0 && string.IsNullOrEmpty(s.Name)) continue;
             sb.AppendLine();
             if (!string.IsNullOrEmpty(s.Name)) sb.AppendLine($"[{s.Name}]");
-            foreach (var kv in s.Values) sb.AppendLine($"{kv.Key} = {kv.Value}");
+            foreach (var kv in s.Values) sb.AppendLine($"{kv.Key} = {kv.Value.ReplaceLineEndings(" ")}");   // a line break would start a new setting
         }
         var tmp = path + ".tmp";
         File.WriteAllText(tmp, sb.ToString(), new UTF8Encoding(true));
@@ -280,9 +280,12 @@ public sealed class Store
         PlayerExe = System.IO.Path.GetFullPath(candidates.FirstOrDefault(File.Exists) ?? candidates[0]);
     }
 
+    DateTime _iniStamp;   // Stillframe.ini as we last read or wrote it
+
     // ---------------------------------------------------------------- load
     public void Load()
     {
+        _iniStamp = File.GetLastWriteTimeUtc(IniPath);
         var sections = Ini.Read(IniPath);
         Wallpapers.Clear(); Playlists.Clear(); Rules.Clear();
         ScreenWallpaper.Clear(); ScreenPlaylist.Clear();
@@ -304,37 +307,12 @@ public sealed class Store
                 Settings.TaskbarEnabled = Bool(s.Get("taskbar"), true);
                 SpanPlaylist = s.Get("span_playlist");
             }
-            else if (head == "wallpaper" && name.Length > 0)
+            else if (head == "wallpaper" && ParseWallpaper(name, s) is { } w)
             {
-                var path = s.Get("path");
-                if (path.Length == 0) continue;
-                var w = new Wallpaper
-                {
-                    Id = name, Path = path,
-                    Kind = KindFrom(s.Get("type"), path),
-                    Title = CleanTitle(s.Get("title"), path),
-                    Favorite = Bool(s.Get("favorite"), false),
-                    Fill = !s.Get("fit").Equals("fit", StringComparison.OrdinalIgnoreCase),
-                    Speed = Num(s.Get("speed"), 1), Volume = Num(s.Get("volume"), 0.5),
-                    Brightness = Num(s.Get("brightness"), 1), Saturation = Num(s.Get("saturation"), 1),
-                    Added = long.TryParse(s.Get("added"), out var a) ? a : 0,
-                    PixelWidth = int.TryParse(s.Get("width"), out var pw) ? pw : 0,
-                    PixelHeight = int.TryParse(s.Get("height"), out var ph) ? ph : 0,
-                    DurationSeconds = Num(s.Get("duration"), 0),
-                    Credit = s.Get("credit"),
-                    CreditUrl = s.Get("credit_url"),
-                };
-                foreach (var kv in s.Values) if (kv.Key.StartsWith("param.", StringComparison.OrdinalIgnoreCase)) w.Params[kv.Key] = kv.Value;
-                if (System.Text.RegularExpressions.Regex.IsMatch(w.Title, @"^Pexels \d+$") && w.CreditUrl.Length > 0)
-                    w.Title = PexelsVideo.TitleFromUrl(w.CreditUrl, 0);
                 Wallpapers.Add(w);
                 byId[w.Id] = w;
             }
-            else if (head == "screen" && name.Length > 0)
-            {
-                if (s.Get("wallpaper").Length > 0) ScreenWallpaper[name] = s.Get("wallpaper");
-                if (s.Get("playlist").Length > 0) ScreenPlaylist[name] = s.Get("playlist");
-            }
+            else if (head == "screen") ReadScreen(name, s);
         }
         // Playlists and rules reference wallpapers, so read them after.
         foreach (var s in sections)
@@ -373,6 +351,67 @@ public sealed class Store
         foreach (var w in Wallpapers) _ = Thumbnails.LoadAsync(w);
     }
 
+    static Wallpaper? ParseWallpaper(string id, IniSection s)
+    {
+        var path = s.Get("path");
+        if (id.Length == 0 || path.Length == 0) return null;
+        var w = new Wallpaper
+        {
+            Id = id, Path = path,
+            Kind = KindFrom(s.Get("type"), path),
+            Title = CleanTitle(s.Get("title"), path),
+            Favorite = Bool(s.Get("favorite"), false),
+            Fill = !s.Get("fit").Equals("fit", StringComparison.OrdinalIgnoreCase),
+            Speed = Num(s.Get("speed"), 1), Volume = Num(s.Get("volume"), 0.5),
+            Brightness = Num(s.Get("brightness"), 1), Saturation = Num(s.Get("saturation"), 1),
+            Added = long.TryParse(s.Get("added"), out var a) ? a : 0,
+            PixelWidth = int.TryParse(s.Get("width"), out var pw) ? pw : 0,
+            PixelHeight = int.TryParse(s.Get("height"), out var ph) ? ph : 0,
+            DurationSeconds = Num(s.Get("duration"), 0),
+            Credit = s.Get("credit"),
+            CreditUrl = s.Get("credit_url"),
+        };
+        foreach (var kv in s.Values) if (kv.Key.StartsWith("param.", StringComparison.OrdinalIgnoreCase)) w.Params[kv.Key] = kv.Value;
+        if (System.Text.RegularExpressions.Regex.IsMatch(w.Title, @"^Pexels \d+$") && w.CreditUrl.Length > 0)
+            w.Title = PexelsVideo.TitleFromUrl(w.CreditUrl, 0);
+        return w;
+    }
+
+    void ReadScreen(string id, IniSection s)
+    {
+        if (id.Length == 0) return;
+        if (s.Get("wallpaper").Length > 0) ScreenWallpaper[id] = s.Get("wallpaper");
+        if (s.Get("playlist").Length > 0) ScreenPlaylist[id] = s.Get("playlist");
+    }
+
+    // The player edits the file too: pausing from the tray, and "Open with -> Stillframe".
+    // Take over exactly those changes, or our next Save would undo them.
+    void PickUpPlayerChanges()
+    {
+        var stamp = File.GetLastWriteTimeUtc(IniPath);
+        if (stamp == _iniStamp || !File.Exists(IniPath)) return;
+        var sections = Ini.Read(IniPath);
+        _iniStamp = stamp;
+        ScreenWallpaper.Clear(); ScreenPlaylist.Clear();
+        foreach (var s in sections)
+        {
+            var (head, name) = SplitName(s.Name);
+            if (head == "settings")
+            {
+                Settings.Paused = Bool(s.Get("paused"), false);
+                SpanWallpaper = s.Get("span");
+                SpanPlaylist = s.Get("span_playlist");
+            }
+            else if (head == "screen") ReadScreen(name, s);
+            else if (head == "wallpaper" && !Wallpapers.Any(x => x.Id.Equals(name, StringComparison.OrdinalIgnoreCase)) && ParseWallpaper(name, s) is { } w)
+            {
+                Wallpapers.Insert(0, w);
+                _ = Thumbnails.LoadAsync(w, readProperties: w.Kind is WallKind.Video or WallKind.Image or WallKind.Gif);
+            }
+        }
+        RefreshUsage();
+    }
+
     public void LoadStats()
     {
         var stats = Ini.Read(System.IO.Path.Combine(DataDir, "stats.ini"));
@@ -389,6 +428,7 @@ public sealed class Store
 
     public void ReadStatus()
     {
+        if (_iniStamp != default) PickUpPlayerChanges();   // not before the first Load
         var st = new PlayerStatus();
         var path = System.IO.Path.Combine(DataDir, "status.ini");
         if (File.Exists(path))
@@ -509,6 +549,7 @@ public sealed class Store
         }
         Directory.CreateDirectory(DataDir);
         Ini.Write(IniPath, list, "# Stillframe settings. Managed by the Stillframe app.");
+        _iniStamp = File.GetLastWriteTimeUtc(IniPath);
         RefreshUsage();
         NotifyPlayer();
     }

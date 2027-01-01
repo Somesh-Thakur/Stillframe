@@ -96,7 +96,7 @@ To uninstall, go to *Settings > Apps > Installed apps > Stillframe > Uninstall*.
 
 ## Build from source
 
-You need Visual Studio 2022 or newer, with the **C++ desktop** and **.NET desktop** workloads, the .NET 10 SDK and [Inno Setup 6](https://jrsoftware.org/isinfo.php).
+You need Visual Studio 2022 or newer, with the **C++ desktop** workload, the .NET 10 SDK and [Inno Setup 6](https://jrsoftware.org/isinfo.php).
 
 ```
 build-installer.bat
