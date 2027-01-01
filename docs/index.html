@@ -7,16 +7,17 @@
 <meta name="description" content="Free live wallpaper app for Windows 11. Videos, images and web pages on your desktop, a see-through taskbar, and zero cost while you game.">
 <meta property="og:title" content="Stillframe">
 <meta property="og:description" content="Live wallpapers that step aside when you play. Free for Windows 11.">
-<meta property="og:image" content="https://someshthakur.tech/Stillframe/assets/discover.png">
+<meta property="og:image" content="https://someshthakur.tech/Stillframe/assets/share.jpg">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://someshthakur.tech/Stillframe/">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="canonical" href="https://someshthakur.tech/Stillframe/">
-<meta name="theme-color" content="#1C1A33">
+<meta name="theme-color" content="#EF4A1E">
 <link rel="icon" href="assets/icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700;900&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..900&display=swap" rel="stylesheet">
+<link rel="preload" as="image" href="assets/ferrofluid.webp">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -24,131 +25,102 @@
 <header class="top">
   <a class="brand" href="#"><img src="assets/icon.png" alt="" width="28" height="28">Stillframe</a>
   <nav>
-    <a href="#features">Features</a>
-    <a href="#gaming">Gaming</a>
+    <a href="#app">The app</a>
+    <a href="#pointers">Pointers</a>
     <a href="#install">Install</a>
     <a href="https://github.com/Somesh-Thakur/Stillframe">GitHub</a>
   </nav>
 </header>
 
 <main>
-  <section class="hero">
-    <div class="hero-copy">
-      <h1>Your desktop moves.<br>Your game gets everything.</h1>
-      <p class="lede">Stillframe plays videos, images and web pages as your Windows wallpaper. The moment a game goes fullscreen, it unloads completely and hands back every bit of CPU and GPU.</p>
-      <div class="actions">
-        <a class="btn primary" href="https://github.com/Somesh-Thakur/Stillframe/releases/latest/download/Stillframe-Setup.exe" data-download>Download for Windows</a>
-        <a class="btn" href="#install">Install with winget</a>
-      </div>
-      <p class="fine">Free and open source. Windows 11, 64-bit. 105 MB.</p>
-    </div>
-
-    <figure class="demo" aria-label="Demo: a desktop with a live wallpaper">
-      <div class="screen" id="screen">
-        <canvas id="wall" aria-hidden="true"></canvas>
-        <div class="game" id="game" aria-hidden="true">
-          <span>Your game, fullscreen</span>
+  <section class="desk" id="desk">
+    <div class="stage">
+      <div class="monitor" id="monitor">
+        <video data-wall="ferrofluid" poster="assets/ferrofluid.webp" muted loop playsinline preload="none" aria-hidden="true" tabindex="-1" class=on><source src="assets/ferrofluid.mp4" type="video/mp4"></video>
+        <video data-wall="fluted-glass" poster="assets/fluted-glass.webp" muted loop playsinline preload="none" aria-hidden="true" tabindex="-1"><source src="assets/fluted-glass.mp4" type="video/mp4"></video>
+        <video data-wall="raked-sand" poster="assets/raked-sand.webp" muted loop playsinline preload="none" aria-hidden="true" tabindex="-1"><source src="assets/raked-sand.mp4" type="video/mp4"></video>
+        <video data-wall="satin" poster="assets/satin.webp" muted loop playsinline preload="none" aria-hidden="true" tabindex="-1"><source src="assets/satin.mp4" type="video/mp4"></video>
+        <img class="window" src="assets/app-pointers.webp" alt="" width="1872" height="1090">
+        <div class="game" aria-hidden="true">Your game, fullscreen</div>
+        <div class="bar">
+          <span id="wall-name">Ferrofluid</span>
+          <div class="picks" role="group" aria-label="Choose a wallpaper">
+            <button type="button" data-pick="ferrofluid" aria-pressed="true" aria-label="Ferrofluid" title="Ferrofluid"><img src="assets/wallpaper-ferrofluid.jpg" alt="" width="64" height="40"></button>
+            <button type="button" data-pick="fluted-glass" aria-pressed="false" aria-label="Fluted glass" title="Fluted glass"><img src="assets/wallpaper-fluted-glass.jpg" alt="" width="64" height="40"></button>
+            <button type="button" data-pick="raked-sand" aria-pressed="false" aria-label="Raked sand" title="Raked sand"><img src="assets/wallpaper-raked-sand.jpg" alt="" width="64" height="40"></button>
+            <button type="button" data-pick="satin" aria-pressed="false" aria-label="Satin" title="Satin"><img src="assets/wallpaper-satin.jpg" alt="" width="64" height="40"></button>
+          </div>
+          <button type="button" class="pause" id="pause" aria-label="Pause the wallpaper"></button>
+          <time id="clock"></time>
         </div>
-        <div class="taskbar" aria-hidden="true"><i></i><i></i><i></i><i></i><b>Mon, 30-11</b></div>
       </div>
-      <figcaption>
-        <button class="btn toggle" id="toggle" aria-pressed="false">Launch a game</button>
-        <output id="meter" aria-live="polite"><span class="dot"></span><span id="meter-text">Playing: 0.4% CPU, 6% GPU</span></output>
-      </figcaption>
-    </figure>
-  </section>
-
-  <section id="features" class="features">
-    <h2>Everything you'd want on a desktop</h2>
-    <div class="feature-grid">
-      <article>
-        <h3>Any wallpaper you like</h3>
-        <p>Videos (MP4, MKV, WebM, MOV), images, GIFs and full web pages. Drag in your own, or search thousands of free HD videos from Pexels without leaving the app.</p>
-      </article>
-      <article>
-        <h3>Made in a 3D studio</h3>
-        <p>Four original wallpapers come with the app: magnetic liquid, ribbed glass, raked sand and satin. Each was modelled, lit and rendered for Stillframe, and loops without a visible cut.</p>
-      </article>
-      <article>
-        <h3>Every screen, your way</h3>
-        <p>A different wallpaper on each monitor, or one video spread across all of them. Playlists change the wallpaper every few minutes or by time of day.</p>
-      </article>
-      <article>
-        <h3>A taskbar that disappears</h3>
-        <p>Make the Windows 11 taskbar clear, blurred or tinted so the wallpaper shows through. Move it to any edge, put the icons on the left, and show the day on the clock.</p>
-      </article>
-      <article>
-        <h3>Lighter with one click</h3>
-        <p>Is a 4K video too heavy? Optimize makes a copy that fits your screen and uses less of your graphics card. Your own file stays as it is.</p>
-      </article>
-      <article>
-        <h3>Pointers and colours to match</h3>
-        <p>Give your mouse a pointer made of glass, chrome, neon or clay in any colour, and let the Windows accent colour follow your wallpaper. Both go back with one click.</p>
-      </article>
+      <p class="reading"><b id="state">Playing</b> <span id="cost">0.0% CPU, 16% GPU</span></p>
     </div>
 
-    <figure class="shot wide">
-      <img src="assets/discover.png" alt="The Discover page in Stillframe, showing the built-in wallpapers, including Ferrofluid, Fluted glass and Raked sand" loading="lazy" width="1248" height="726">
-    </figure>
-
-    <div class="wallpaper-strip" aria-label="Built-in wallpapers">
-      <figure><img src="assets/wallpaper-ferrofluid.jpg" alt="" loading="lazy"><figcaption>Ferrofluid</figcaption></figure>
-      <figure><img src="assets/wallpaper-fluted-glass.jpg" alt="" loading="lazy"><figcaption>Fluted glass</figcaption></figure>
-      <figure><img src="assets/wallpaper-raked-sand.jpg" alt="" loading="lazy"><figcaption>Raked sand</figcaption></figure>
-      <figure><img src="assets/wallpaper-satin.jpg" alt="" loading="lazy"><figcaption>Satin</figcaption></figure>
+    <div class="track">
+      <div class="panel hero">
+        <h1>Your desktop moves.<br>Your game gets everything.</h1>
+        <p class="lede">Stillframe is a free live wallpaper app for Windows 11. It plays while you can see it, and unloads the moment a game starts.</p>
+        <div class="actions">
+          <a class="btn" href="https://github.com/Somesh-Thakur/Stillframe/releases/latest/download/Stillframe-Setup.exe" data-download>Download for Windows</a>
+          <a class="btn quiet" href="https://github.com/Somesh-Thakur/Stillframe">View the source</a>
+        </div>
+        <p class="fine">Free and open source. Windows 11, 64-bit. 105 MB.</p>
+      </div>
+      <div class="panel" data-state="play">
+        <h2>It plays while you can see it</h2>
+        <p>A small native player shows your video, image, GIF or web page behind the icons. Your graphics card's video decoder does the work, so the processor barely notices.</p>
+        <p class="fine">The reading was measured at 2560 × 1600 on a laptop with Intel integrated graphics. The app measures your own PC too.</p>
+      </div>
+      <div class="panel" data-state="still">
+        <h2>Cover it and it holds still</h2>
+        <p>Maximise a window and the wallpaper behind it stops on its current frame. Only that screen pauses. Your other monitors keep playing.</p>
+        <p>It also pauses on battery, and stops when you lock the PC.</p>
+      </div>
+      <div class="panel" data-state="game">
+        <h2>Start a game and it's gone</h2>
+        <p>Fullscreen or borderless, the wallpaper leaves your graphics card completely and comes back when you quit. There's no game list to set up.</p>
+        <p>Playing in a window? Add an app rule for that game.</p>
+      </div>
     </div>
   </section>
 
-  <section id="gaming" class="gaming">
-    <div class="gaming-copy">
-      <h2>Built for people who play</h2>
-      <p>Most live wallpaper apps keep running in the background and take frames from your game. Stillframe is a small native C++ player that only works when you can actually see it.</p>
-      <dl class="rules">
-        <div><dt>A game goes fullscreen</dt><dd>The wallpaper is unloaded from your graphics card, exclusive or borderless. No setup, no game list.</dd></div>
-        <div><dt>A window is maximized</dt><dd>Only the covered screen pauses. The others keep playing.</dd></div>
-        <div><dt>You're on battery</dt><dd>Everything pauses until you plug in.</dd></div>
-        <div><dt>You lock the PC or the screen sleeps</dt><dd>Nothing runs at all.</dd></div>
-        <div><dt>A particular app is in front</dt><dd>App rules let you pause, free everything or switch wallpaper for a windowed game or a video editor.</dd></div>
-      </dl>
-      <p class="measure">Every wallpaper shows what it costs on <em>your</em> PC. Press Measure and Stillframe plays it for ten seconds and reports its real CPU and GPU use.</p>
-    </div>
-    <figure class="shot">
-      <img src="assets/settings.png" alt="Stillframe settings: gaming and performance options" loading="lazy" width="1264" height="811">
-    </figure>
+  <section id="app" class="app">
+    <div class="say" style="--i:1"><h2>Know what each wallpaper costs</h2><p>Press Measure and Stillframe plays the wallpaper for ten seconds, then shows its real CPU and GPU use on your PC. If a video is too heavy, Optimize makes a lighter copy and leaves your file alone.</p></div>
+    <figure class="win" style="--i:1"><img src="assets/app-library.webp" alt="The Stillframe library with four wallpapers. Ferrofluid is selected and its cost shows 0.0% CPU and 16% GPU." width="1872" height="1090" loading="lazy"></figure>
+    <div class="say" style="--i:2"><h2>Let the taskbar disappear</h2><p>Make it clear, blurred or tinted so the wallpaper shows through. Move it to any edge, put the icons on the left and add the day to the clock. One switch brings the normal taskbar back.</p></div>
+    <figure class="win" style="--i:2"><img src="assets/app-taskbar.webp" alt="The Taskbar page, with choices for the edge, icon alignment and a clear, acrylic, blurred or tinted look." width="1872" height="1090" loading="lazy"></figure>
+    <div class="say" style="--i:3"><h2>Start with four originals</h2><p>Ferrofluid, Fluted glass, Raked sand and Satin were modelled and lit in 3D for Stillframe, and they loop without a visible cut. Add your own videos, set one per monitor, or let a playlist change them through the day.</p></div>
+    <figure class="win" style="--i:3"><img src="assets/app-discover.webp" alt="The Discover page with the built-in Ferrofluid, Fluted glass, Raked sand and Satin wallpapers." width="1872" height="1090" loading="lazy"></figure>
   </section>
 
-  <section class="taskbar-sec">
-    <figure class="shot">
-      <img src="assets/taskbar.png" alt="Stillframe's Taskbar page: edge, alignment and style options" loading="lazy" width="1264" height="811">
-    </figure>
-    <div>
-      <h2>The taskbar comes along</h2>
-      <p>Almost everyone with a live wallpaper wants a see-through taskbar, so Stillframe includes one. Pick clear, acrylic, blur, tinted or the Windows default. It only wakes up when Windows changes the taskbar, so it costs nothing while idle.</p>
-      <p>Turn it off with one switch and the normal taskbar comes straight back.</p>
+  <section id="pointers" class="pointers">
+    <div class="pointers-copy">
+      <h2>A pointer to go with it</h2>
+      <p class="with-mouse">Move your mouse around here. That's the real glass pointer from the app. Pick another to try it.</p>
+      <p class="with-touch">Eight styles for your mouse, in any colour.</p>
+      <p>Windows draws the pointer itself, so it costs nothing. Your old one comes back with one click.</p>
+    </div>
+    <div class="pointer-list" role="group" aria-label="Try a pointer">
+      <button type="button" data-pointer="glass" aria-pressed="true"><img src="assets/pointers/glass-arrow-96.png" alt="" width="48" height="48" loading="lazy"><img src="assets/pointers/glass-hand-96.png" alt="" width="48" height="48" loading="lazy"><span>Glass</span></button>
+      <button type="button" data-pointer="chrome" aria-pressed="false"><img src="assets/pointers/chrome-arrow-96.png" alt="" width="48" height="48" loading="lazy"><img src="assets/pointers/chrome-hand-96.png" alt="" width="48" height="48" loading="lazy"><span>Chrome</span></button>
+      <button type="button" data-pointer="pearl" aria-pressed="false"><img src="assets/pointers/pearl-arrow-96.png" alt="" width="48" height="48" loading="lazy"><img src="assets/pointers/pearl-hand-96.png" alt="" width="48" height="48" loading="lazy"><span>Pearl</span></button>
+      <button type="button" data-pointer="clay" aria-pressed="false"><img src="assets/pointers/clay-arrow-96.png" alt="" width="48" height="48" loading="lazy"><img src="assets/pointers/clay-hand-96.png" alt="" width="48" height="48" loading="lazy"><span>Clay</span></button>
+      <button type="button" data-pointer="neon" aria-pressed="false"><img src="assets/pointers/neon-arrow-96.png" alt="" width="48" height="48" loading="lazy"><img src="assets/pointers/neon-hand-96.png" alt="" width="48" height="48" loading="lazy"><span>Neon</span></button>
+      <button type="button" data-pointer="pixel" aria-pressed="false"><img src="assets/pointers/pixel-arrow-96.png" alt="" width="48" height="48" loading="lazy"><img src="assets/pointers/pixel-hand-96.png" alt="" width="48" height="48" loading="lazy"><span>Pixel</span></button>
+      <button type="button" data-pointer="solid" aria-pressed="false"><img src="assets/pointers/solid-arrow-96.png" alt="" width="48" height="48" loading="lazy"><img src="assets/pointers/solid-hand-96.png" alt="" width="48" height="48" loading="lazy"><span>Solid</span></button>
+      <button type="button" data-pointer="dark" aria-pressed="false"><img src="assets/pointers/dark-arrow-96.png" alt="" width="48" height="48" loading="lazy"><img src="assets/pointers/dark-hand-96.png" alt="" width="48" height="48" loading="lazy"><span>Dark</span></button>
     </div>
   </section>
 
   <section id="install" class="install">
-    <h2>Install</h2>
+    <h2>Install it in a minute</h2>
     <ol class="steps">
-      <li>
-        <h3>Download the installer</h3>
-        <p><a href="https://github.com/Somesh-Thakur/Stillframe/releases/latest/download/Stillframe-Setup.exe" data-download>Stillframe-Setup.exe</a> installs for your account only and doesn't need admin rights.</p>
-      </li>
-      <li>
-        <h3>Get past the blue warning, once</h3>
-        <p>Windows SmartScreen warns about apps it hasn't seen many downloads of yet. Click <strong>More info</strong>, then <strong>Run anyway</strong>.</p>
-        <button class="btn small" id="show-warning" type="button">See what it looks like</button>
-      </li>
-      <li>
-        <h3>Pick a wallpaper</h3>
-        <p>Open Discover, add a wallpaper, and it starts playing straight away. New versions install from an Update button in the app.</p>
-      </li>
+      <li><h3>Download the installer</h3><p>It installs for your account only and doesn't need admin rights.</p><a class="btn" href="https://github.com/Somesh-Thakur/Stillframe/releases/latest/download/Stillframe-Setup.exe" data-download>Download for Windows</a></li>
+      <li><h3>Get past the Windows warning</h3><p>Windows doesn't know Stillframe yet, so it stops the installer. Click More info, then Run anyway.</p><button class="btn quiet" id="show-warning" type="button">See the warning and why it appears</button></li>
+      <li><h3>Pick a wallpaper</h3><p>Open Discover and add one. New versions install from an Update button in the app.</p></li>
     </ol>
-    <div class="winget">
-      <p>Prefer the command line? winget installs without the SmartScreen warning (the package is waiting for Microsoft's review):</p>
-      <pre><code>winget install SomeshThakur.Stillframe</code></pre>
-    </div>
+    <p class="winget">Prefer the command line? <code>winget install SomeshThakur.Stillframe</code> will work once Microsoft finishes reviewing the package.</p>
   </section>
 
   <section class="faq">
@@ -167,34 +139,26 @@
 </footer>
 
 <dialog id="warning" aria-labelledby="warning-title">
-  <p class="started" id="started" hidden>Your download has started.</p>
-  <h2 id="warning-title">Windows will warn you about this file</h2>
-  <p>That's expected. SmartScreen warns about any app it doesn't recognise yet. Stillframe is new and doesn't have a paid signing certificate, so Windows is saying "I don't know this app", not "I found a virus".</p>
+  <form method="dialog"><button class="close" aria-label="Close">×</button></form>
+  <p class="started" id="started" hidden>Your download has started. Here's what happens when you open it.</p>
+  <h2 id="warning-title">Windows will stop the installer. Here's why.</h2>
+  <p>SmartScreen goes by reputation: who signed a file, and how many people have already run it. Stillframe is new and isn't signed with a certificate yet, so Windows is saying "I don't know this app". It isn't saying it found a virus.</p>
 
   <ol class="ss-steps">
     <li>
-      <p>Click <strong>More info</strong></p>
-      <div class="ss" role="img" aria-label="The blue Windows message: Windows protected your PC. The More info link is circled.">
-        <b>Windows protected your PC</b>
-        <span>Microsoft Defender SmartScreen prevented an unrecognized app from starting. Running this app might put your PC at risk.</span>
-        <span><u class="ring">More info</u></span>
-        <span class="ss-buttons"><i>Don't run</i></span>
-      </div>
+      <h3>Click More info</h3>
+      <div class="ss"><img src="assets/smartscreen-1.webp" alt="The Windows protected your PC message. The More info link is under the text on the left." width="1060" height="991" loading="lazy"><i class="ring more"></i></div>
     </li>
     <li>
-      <p>Then click <strong>Run anyway</strong></p>
-      <div class="ss" role="img" aria-label="The same message after clicking More info. It shows the app Stillframe-Setup.exe and an unknown publisher. The Run anyway button is circled.">
-        <b>Windows protected your PC</b>
-        <span>Microsoft Defender SmartScreen prevented an unrecognized app from starting. Running this app might put your PC at risk.</span>
-        <span>App: Stillframe-Setup.exe<br>Publisher: Unknown publisher</span>
-        <span class="ss-buttons"><i class="ring">Run anyway</i><i>Don't run</i></span>
-      </div>
+      <h3>Then click Run anyway</h3>
+      <div class="ss"><img src="assets/smartscreen-2.webp" alt="The same message after clicking More info. It names Stillframe-Setup.exe with an unknown publisher, and a Run anyway button has appeared at the bottom." width="1060" height="991" loading="lazy"><i class="ring run"></i></div>
     </li>
   </ol>
-  <p class="fine">Illustration. The message can look slightly different on your PC. Your browser may also ask whether to keep the file.</p>
+  <p class="fine">Real screenshots of the Stillframe installer. Windows uses your accent colour, so yours may be blue or another colour.</p>
 
-  <p>You don't have to take our word for it: <a href="https://github.com/Somesh-Thakur/Stillframe">the source code is public</a>, and the <a href="https://github.com/Somesh-Thakur/Stillframe/releases/latest">release page</a> lists the file's SHA-256 so you can check your copy. Only click Run anyway on a file you got from this site or from our GitHub page.</p>
-  <form method="dialog"><button class="btn primary">Got it</button></form>
+  <details><summary>My browser won't keep the file</summary><p>Open the browser's download list, find Stillframe-Setup.exe and choose Keep.</p></details>
+  <details><summary>There's no Run anyway button</summary><p>Smart App Control may be on, or your school or workplace manages the PC. Don't turn your protection off for Stillframe. Wait for a signed version instead.</p></details>
+  <details><summary>How do I know the file is the real one?</summary><p>Only run a copy from this site or <a href="https://github.com/Somesh-Thakur/Stillframe/releases/latest">our GitHub release page</a>. To check yours, run <code>Get-FileHash .\Stillframe-Setup.exe</code> in PowerShell and compare the result with the SHA256 on that page. <a href="https://github.com/Somesh-Thakur/Stillframe">All the code is public</a> too.</p></details>
 </dialog>
 
 <script src="app.js"></script>
