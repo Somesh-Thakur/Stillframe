@@ -10,6 +10,7 @@
 //     // @desc     Northern lights that breathe with your music
 //     // @audio    (scene reacts to sound: the player listens only while it plays)
 //     // @mouse    (scene reacts to the mouse)
+//     // @lines    900   (draw at most this many lines and let Windows scale it up: for costly scenes)
 //     // @param    glow   float  1.0  0.2 2.0  "Glow"
 //     // @param    tint   color  #7cf2c8       "Colour"
 //
@@ -44,6 +45,7 @@ struct Meta
 {
     std::wstring name, desc;
     bool audio = false, mouse = false;
+    int  lines = 0;                  // 0 = full resolution
     std::vector<Param> params;
 };
 
@@ -132,6 +134,7 @@ inline Meta ParseMeta(const std::string& src)
         else if (key == "desc") { size_t b = rest.find_first_not_of(' '); m.desc = FromUtf8(b == std::string::npos ? "" : rest.substr(b)); }
         else if (key == "audio") m.audio = true;
         else if (key == "mouse") m.mouse = true;
+        else if (key == "lines") m.lines = std::max(0, atoi(word(rest).c_str()));
         else if (key == "param" && m.params.size() < 8)
         {
             Param p;
@@ -193,6 +196,7 @@ float4 SF_Main(float4 pos : SV_Position) : SV_Target
     float3 c = scene(px / iResolution, px);
     float l = dot(c, float3(0.2126, 0.7152, 0.0722));
     c = lerp(float3(l, l, l), c, sfSaturation) * sfBrightness;
+    c += (frac(52.9829189 * frac(dot(px, float2(0.06711056, 0.00583715)))) - 0.5) / 255;   // dither: no bands in dark gradients
     return float4(saturate(c), 1);
 }
 )";

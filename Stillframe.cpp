@@ -28,6 +28,7 @@
 #include <mfmediaengine.h>
 #include <wincodec.h>
 #include <pdh.h>
+#include <set>
 #include <algorithm>
 #include <cmath>
 #include <map>
@@ -165,6 +166,7 @@ struct Config
 {
     bool   sound = false, userPaused = false, pauseOnBattery = true, pauseWhenMaximized = true;
     bool   freeAllScreens = true;  // fullscreen game frees every screen (else only its own)
+    bool   matchColors = false;    // Windows accent colour follows the main screen's wallpaper
     bool   taskbar = true;         // run the bundled taskbar engine (Ledge); on unless turned off
     std::wstring measure;          // wallpaper id the app asked us to measure
     int    maxFps = 30;
@@ -247,6 +249,7 @@ static void LoadConfig()
             c.spanPlaylist       = Get(kv, L"span_playlist");
             c.taskbar            = Get(kv, L"taskbar").empty() ? true : ParseBool(Get(kv, L"taskbar"));
             c.measure            = Get(kv, L"measure");
+            c.matchColors        = ParseBool(Get(kv, L"match_colors"));
         }
         else if (head == L"wallpaper" && !name.empty())
         {
@@ -430,7 +433,7 @@ static bool g_locked = false, g_displayOff = false, g_gameRunning = false;
 // windows, and record what it costs. Requested by the app via [settings] measure = <id>.
 static std::wstring g_measureId;
 static std::wstring g_measureDoneFor;     // request already served (so a reload doesn't repeat it)
-static int g_measureTicks = 0;
+static int g_measureTicks = 0, g_measureTotal = 10;
 static double g_measureCpu = 0, g_measureGpu = 0;
 static int g_measureSamples = 0;
 static const Rule* g_activeRule = nullptr;
@@ -448,6 +451,7 @@ static IWICImagingFactory*   g_wic = nullptr;
 static ID3D11Buffer*         g_sceneCB = nullptr;
 static scene::Listener       g_listener;
 static UINT                  g_wmWebPause = 0, g_wmWebMute = 0;
+static HANDLE                g_webJob = nullptr;    // every web host and its WebView2 processes, for the cost meter
 
 static HANDLE g_renderThread = nullptr, g_renderWake = nullptr, g_renderStop = nullptr;
 
@@ -965,8 +969,12 @@ static bool LaunchWebHost(Screen& s, const Wallpaper& w)
     PROCESS_INFORMATION pi = {};
     std::vector<wchar_t> buf(cmd.begin(), cmd.end());
     buf.push_back(0);
-    if (!CreateProcessW(host.c_str(), buf.data(), nullptr, nullptr, FALSE, BELOW_NORMAL_PRIORITY_CLASS, nullptr, dir, &si, &pi))
+    if (!CreateProcessW(host.c_str(), buf.data(), nullptr, nullptr, FALSE, BELOW_NORMAL_PRIORITY_CLASS | CREATE_SUSPENDED, nullptr, dir, &si, &pi))
         return false;
+    // In the job before it runs, so the browser processes it starts are counted too.
+    if (!g_webJob) g_webJob = CreateJobObjectW(nullptr, nullptr);
+    if (g_webJob) AssignProcessToJobObject(g_webJob, pi.hProcess);
+    ResumeThread(pi.hThread);
     CloseHandle(pi.hThread);
     s.webProc = pi.hProcess;
     // The host makes its window a child of ours; find it (it reports in within a second).
@@ -978,11 +986,26 @@ static bool LaunchWebHost(Screen& s, const Wallpaper& w)
     return true;
 }
 
+// Costly scenes say "// @lines N": draw fewer pixels, Windows stretches the picture to the screen.
+static void SizeBuffers(Screen& s)
+{
+    RECT rc;
+    GetClientRect(s.wnd, &rc);
+    LONG w = std::max<LONG>(rc.right, 1), h = std::max<LONG>(rc.bottom, 1);
+    if (s.kind == Kind::Scene && s.sceneMeta.lines > 0 && h > s.sceneMeta.lines)
+    {
+        w = std::max<LONG>(1, MulDiv(w, s.sceneMeta.lines, h));
+        h = s.sceneMeta.lines;
+    }
+    g_ctx->OMSetRenderTargets(0, nullptr, nullptr);
+    s.swap->ResizeBuffers(0, w, h, DXGI_FORMAT_UNKNOWN, 0);
+}
+
 static void DrawScene(Screen& s, bool advance)
 {
     if (!s.swap || !s.scenePS || !g_sceneCB) return;
     ULONGLONG now = GetTickCount64();
-    if (advance && s.sceneLastTick) s.sceneTime += (now - s.sceneLastTick) / 1000.0 * s.wall.speed;
+    if (advance && s.sceneLastTick) s.sceneTime = std::fmod(s.sceneTime + (now - s.sceneLastTick) / 1000.0 * s.wall.speed, 14400.0);   // float time turns jerky after many hours
     s.sceneLastTick = advance ? now : 0;
     s.sceneFrame += 1;
 
@@ -1059,6 +1082,7 @@ static bool LoadContent(Screen& s, const Wallpaper& w)
         if (ok)
         {
             scene::FillParams(s.sceneMeta, w.extra, s.sceneParams);
+            SizeBuffers(s);
             s.sceneLastTick = 0;
             InterlockedExchange(&s.needRedraw, 1);
         }
@@ -1120,10 +1144,7 @@ static void RenderScreen(Screen& s)
     if (!s.swap) return;
     if (InterlockedExchange(&s.needResize, 0))
     {
-        RECT rc;
-        GetClientRect(s.wnd, &rc);
-        g_ctx->OMSetRenderTargets(0, nullptr, nullptr);
-        s.swap->ResizeBuffers(0, std::max<LONG>(rc.right, 1), std::max<LONG>(rc.bottom, 1), DXGI_FORMAT_UNKNOWN, 0);
+        SizeBuffers(s);
         if (s.kind == Kind::Video) { SafeRelease(s.srcSrv); SafeRelease(s.srcTex); }
         InterlockedExchange(&s.needRedraw, 1);
     }
@@ -1306,6 +1327,13 @@ static bool IsOwnWindow(HWND h)
     return pid == GetCurrentProcessId();
 }
 
+// With an auto-hidden taskbar a maximized window covers the whole screen, but it still has a frame.
+// Fullscreen games and videos take theirs off.
+static bool IsMaximizedApp(HWND h)
+{
+    return IsZoomed(h) && (GetWindowLongW(h, GWL_STYLE) & (WS_DLGFRAME | WS_THICKFRAME));
+}
+
 static HMONITOR FullscreenMonitor()
 {
     HWND fg = GetForegroundWindow();
@@ -1315,7 +1343,7 @@ static HMONITOR FullscreenMonitor()
         HMONITOR m = fg ? MonitorFromWindow(fg, MONITOR_DEFAULTTONULL) : nullptr;
         return m ? m : MonitorFromPoint(POINT{ 0, 0 }, MONITOR_DEFAULTTOPRIMARY);
     }
-    if (!fg || IsOwnWindow(fg) || IsShellWindow(fg) || IsIconic(fg)) return nullptr;
+    if (!fg || IsOwnWindow(fg) || IsShellWindow(fg) || IsIconic(fg) || IsMaximizedApp(fg)) return nullptr;
     HMONITOR m = MonitorFromWindow(fg, MONITOR_DEFAULTTONULL);
     MONITORINFO mi = { sizeof(mi) };
     RECT wr = {};
@@ -1403,6 +1431,132 @@ static std::wstring ResolveWallpaper(Screen& s, const std::wstring& playlistId, 
 
 static void WriteStatus();
 
+// ===========================================================================
+// Windows accent colour that follows the main screen's wallpaper (off unless turned on)
+// ===========================================================================
+static const wchar_t* ACCENT_KEY = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent";
+static const wchar_t* DWM_KEY = L"Software\\Microsoft\\Windows\\DWM";
+static const wchar_t* POINTER_KEY = L"Control Panel\\Cursors";
+static const wchar_t* ACCENT_BACKUP = L"Software\\Stillframe\\AccentBackup";
+static const wchar_t* POINTER_BACKUP = L"Software\\Stillframe\\PointerBackup";   // written by the app's Pointers page
+struct RegSpot { const wchar_t* key; const wchar_t* name; };
+static const RegSpot kAccentSpots[] = {
+    { ACCENT_KEY, L"AccentPalette" }, { ACCENT_KEY, L"AccentColorMenu" }, { ACCENT_KEY, L"StartColorMenu" },
+    { DWM_KEY, L"AccentColor" }, { DWM_KEY, L"ColorizationColor" }, { DWM_KEY, L"ColorizationAfterglow" } };
+// The same names as Pointers.Roles in the app, plus the scheme's own name and source.
+static const RegSpot kPointerSpots[] = {
+    { POINTER_KEY, L"" }, { POINTER_KEY, L"Scheme Source" }, { POINTER_KEY, L"Arrow" }, { POINTER_KEY, L"Help" }, { POINTER_KEY, L"AppStarting" },
+    { POINTER_KEY, L"Wait" }, { POINTER_KEY, L"Crosshair" }, { POINTER_KEY, L"IBeam" }, { POINTER_KEY, L"NWPen" }, { POINTER_KEY, L"No" },
+    { POINTER_KEY, L"SizeNS" }, { POINTER_KEY, L"SizeWE" }, { POINTER_KEY, L"SizeNWSE" }, { POINTER_KEY, L"SizeNESW" }, { POINTER_KEY, L"SizeAll" },
+    { POINTER_KEY, L"UpArrow" }, { POINTER_KEY, L"Hand" } };
+
+static bool HasBackup(const wchar_t* backup)
+{
+    return RegGetValueW(HKEY_CURRENT_USER, backup, L"~saved", RRF_RT_REG_DWORD, nullptr, nullptr, nullptr) == ERROR_SUCCESS;
+}
+
+static bool CopyRegValue(const wchar_t* fromKey, const wchar_t* fromName, const wchar_t* toKey, const wchar_t* toName)
+{
+    BYTE data[2048]; DWORD size = sizeof(data), type = 0;
+    return RegGetValueW(HKEY_CURRENT_USER, fromKey, fromName, RRF_RT_ANY | RRF_NOEXPAND, &type, data, &size) == ERROR_SUCCESS &&
+           RegSetKeyValueW(HKEY_CURRENT_USER, toKey, toName, type, data, size) == ERROR_SUCCESS;
+}
+
+static std::wstring BackupName(const RegSpot& r) { return *r.name ? r.name : L"~default"; }
+
+// Put back exactly what was there, and remove what wasn't. Returns false when there is nothing to undo.
+static bool RestoreBackup(const wchar_t* backup, const RegSpot* spots, size_t n)
+{
+    if (!HasBackup(backup)) return false;
+    for (size_t i = 0; i < n; ++i)
+        if (!CopyRegValue(backup, BackupName(spots[i]).c_str(), spots[i].key, spots[i].name))
+            RegDeleteKeyValueW(HKEY_CURRENT_USER, spots[i].key, spots[i].name);
+    RegDeleteTreeW(HKEY_CURRENT_USER, backup);
+    return true;
+}
+
+static void AnnounceColors() { SendNotifyMessageW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, reinterpret_cast<LPARAM>(L"ImmersiveColorSet")); }
+
+static void RestoreAccent() { if (RestoreBackup(ACCENT_BACKUP, kAccentSpots, _countof(kAccentSpots))) AnnounceColors(); }
+
+static void RestorePointers()
+{
+    if (RestoreBackup(POINTER_BACKUP, kPointerSpots, _countof(kPointerSpots)))
+        SystemParametersInfoW(SPI_SETCURSORS, 0, nullptr, SPIF_SENDCHANGE);
+}
+
+// The picture's most prominent lively colour, adjusted so white text on it stays readable.
+static bool LivelyColor(const std::wstring& picture, float rgb[3])
+{
+    std::vector<uint32_t> px; UINT w = 0, h = 0;
+    if (!DecodeImage(picture, px, w, h)) return false;
+    double weight[24] = {}, sum[24][3] = {};
+    for (size_t i = 0; i < px.size(); i += 7)
+    {
+        float c[3] = { ((px[i] >> 16) & 255) / 255.f, ((px[i] >> 8) & 255) / 255.f, (px[i] & 255) / 255.f };
+        float mx = std::max({ c[0], c[1], c[2] }), d = mx - std::min({ c[0], c[1], c[2] });
+        if (d < 0.08f) continue;   // grey
+        float hue = mx == c[0] ? (c[1] - c[2]) / d : mx == c[1] ? 2 + (c[2] - c[0]) / d : 4 + (c[0] - c[1]) / d;
+        int bin = static_cast<int>((hue < 0 ? hue + 6 : hue) * 4) % 24;
+        double k = static_cast<double>(d) * d;   // vivid pixels count more than dull ones
+        weight[bin] += k;
+        for (int j = 0; j < 3; ++j) sum[bin][j] += k * c[j];
+    }
+    int best = static_cast<int>(std::max_element(weight, weight + 24) - weight);
+    if (weight[best] < 1) return false;       // a grey picture: keep the colour we have
+    for (int j = 0; j < 3; ++j) rgb[j] = static_cast<float>(sum[best][j] / weight[best]);
+    float mn = std::min({ rgb[0], rgb[1], rgb[2] }), mx = std::max({ rgb[0], rgb[1], rgb[2] });
+    for (int j = 0; j < 3; ++j) rgb[j] = std::max(0.f, (rgb[j] - mn * 0.7f) / std::max(0.01f, mx - mn * 0.7f));   // richer
+    auto lum = [&] { return 0.2126f * std::pow(rgb[0], 2.2f) + 0.7152f * std::pow(rgb[1], 2.2f) + 0.0722f * std::pow(rgb[2], 2.2f); };
+    for (int i = 0; i < 60 && lum() > 0.18f; ++i) for (int j = 0; j < 3; ++j) rgb[j] *= 0.97f;   // 4.5:1 against white
+    return true;
+}
+
+static void SetAccent(const float rgb[3])
+{
+    auto shade = [&](float t, int j) {       // t > 0 towards white, t < 0 towards black
+        float v = t > 0 ? rgb[j] + (1 - rgb[j]) * t : rgb[j] * (1 + t);
+        return static_cast<BYTE>(std::clamp(v, 0.f, 1.f) * 255 + 0.5f); };
+    const float steps[7] = { 0.65f, 0.45f, 0.2f, 0.f, -0.2f, -0.4f, -0.6f };
+    BYTE palette[32] = {};
+    for (int i = 0; i < 7; ++i) { for (int j = 0; j < 3; ++j) palette[i * 4 + j] = shade(steps[i], j); palette[i * 4 + 3] = 0xFF; }
+    palette[28] = 0x88; palette[29] = 0x17; palette[30] = 0x98;   // Windows' own fixed last entry
+    DWORD accent = 0xFF000000 | palette[14] << 16 | palette[13] << 8 | palette[12];      // ABGR
+    DWORD dark = 0xFF000000 | palette[18] << 16 | palette[17] << 8 | palette[16];
+    DWORD dwm = 0xC4000000 | palette[12] << 16 | palette[13] << 8 | palette[14];         // ARGB
+    DWORD now = 0, size = sizeof(now);
+    if (RegGetValueW(HKEY_CURRENT_USER, ACCENT_KEY, L"AccentColorMenu", RRF_RT_REG_DWORD, nullptr, &now, &size) == ERROR_SUCCESS && now == accent) return;
+    if (!HasBackup(ACCENT_BACKUP))
+    {
+        for (auto& r : kAccentSpots) CopyRegValue(r.key, r.name, ACCENT_BACKUP, r.name);
+        DWORD one = 1;
+        if (RegSetKeyValueW(HKEY_CURRENT_USER, ACCENT_BACKUP, L"~saved", REG_DWORD, &one, sizeof(one)) != ERROR_SUCCESS) return;   // can't undo it: don't do it
+    }
+    RegSetKeyValueW(HKEY_CURRENT_USER, ACCENT_KEY, L"AccentPalette", REG_BINARY, palette, sizeof(palette));
+    RegSetKeyValueW(HKEY_CURRENT_USER, ACCENT_KEY, L"AccentColorMenu", REG_DWORD, &accent, sizeof(accent));
+    RegSetKeyValueW(HKEY_CURRENT_USER, ACCENT_KEY, L"StartColorMenu", REG_DWORD, &dark, sizeof(dark));
+    RegSetKeyValueW(HKEY_CURRENT_USER, DWM_KEY, L"AccentColor", REG_DWORD, &accent, sizeof(accent));
+    RegSetKeyValueW(HKEY_CURRENT_USER, DWM_KEY, L"ColorizationColor", REG_DWORD, &dwm, sizeof(dwm));
+    RegSetKeyValueW(HKEY_CURRENT_USER, DWM_KEY, L"ColorizationAfterglow", REG_DWORD, &dwm, sizeof(dwm));
+    AnnounceColors();
+}
+
+static void SyncAccent(const std::wstring& wallId)
+{
+    static std::wstring doneFor;
+    if (!g_cfg.matchColors) { if (!doneFor.empty() || HasBackup(ACCENT_BACKUP)) RestoreAccent(); doneFor.clear(); return; }
+    auto it = g_cfg.wallpapers.find(wallId);
+    if (it == g_cfg.wallpapers.end() || wallId == doneFor) return;
+    // shortcut: a scene's own preview picture, so colours changed in its settings don't count; render one if that matters
+    const std::wstring& path = it->second.path;
+    std::wstring picture = it->second.kind == Kind::Scene ? path.substr(0, path.find_last_of(L'.')) + L".png"
+                                                          : std::wstring(g_dataDir) + L"\\thumbs\\" + wallId + L".png";
+    if (!FileExists(picture)) return;         // not made yet (or a web page): look again next time
+    doneFor = wallId;
+    float rgb[3];
+    if (LivelyColor(picture, rgb)) SetAccent(rgb);
+}
+
 static bool DeviceLost() { return g_d3d && FAILED(g_d3d->GetDeviceRemovedReason()); }
 
 static void Evaluate()
@@ -1452,6 +1606,7 @@ static void Evaluate()
     std::vector<HMONITOR> covered;
     if (g_cfg.pauseWhenMaximized) covered = CoveredMonitors();
 
+    std::wstring colorFrom;
     bool anyVisible = false, anyAnimating = false, anyLoaded = false, anyPlaylist = false, anyResting = false, anyAudio = false;
     for (Screen* sp : ActiveScreens())
     {
@@ -1461,6 +1616,7 @@ static void Evaluate()
         std::wstring wid = isSpan ? ResolveWallpaper(s, g_cfg.spanPlaylist, g_cfg.spanWallpaper)
                                   : ResolveWallpaper(s, g_cfg.screenPlaylist[s.id], g_cfg.screenWallpaper[s.id]);
         bool measuringHere = !g_measureId.empty() && (s.primary || isSpan);
+        if (s.primary || isSpan) colorFrom = wid;
         if (measuringHere) wid = g_measureId;
         anyPlaylist |= !s.playlistId.empty();
         auto wit = g_cfg.wallpapers.find(wid);
@@ -1541,6 +1697,8 @@ static void Evaluate()
         anyAnimating |= want == PlayState::Playing && (s.kind == Kind::Video || s.kind == Kind::Gif || s.kind == Kind::Scene || s.kind == Kind::Web);
     }
 
+    if (!g_gameRunning) SyncAccent(colorFrom);
+
     // Listen to the PC's sound only while a music-reactive scene is actually playing.
     if (anyAudio) g_listener.Start(); else if (g_listener.Running()) g_listener.Stop();
     if (anyLoaded) { StartRenderThread(); WakeRenderer(); }
@@ -1572,11 +1730,16 @@ static void CALLBACK WinEventProc(HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD,
 static PDH_HQUERY   g_pdhQuery = nullptr;
 static PDH_HCOUNTER g_pdhGpu = nullptr;
 static ULONGLONG    g_lastCpu100ns = 0, g_lastWall = 0;
-static double       g_nowCpu = 0, g_nowGpu = 0;
+static double       g_nowCpu = 0, g_nowGpu = 0;           // everything: the player and its web hosts
+static double       g_webCpu = 0, g_webGpu = 0;           // the web hosts' part of it
+static ULONGLONG    g_lastWeb100ns = 0;
 static std::map<std::wstring, std::pair<double, double>> g_cost;   // id -> (cpu%, gpu%) smoothed
+
+static void WriteStats();
 
 static void LoadStats()
 {
+    bool webCounted = false;
     wchar_t path[MAX_PATH];
     _snwprintf_s(path, MAX_PATH, _TRUNCATE, L"%s\\stats.ini", g_dataDir);
     for (auto& [section, kv] : ReadIni(path))
@@ -1584,29 +1747,46 @@ static void LoadStats()
         {
             double c = 0, g = 0;
             if (section == L"cost" && swscanf_s(v.c_str(), L"%lf,%lf", &c, &g) == 2) g_cost[id] = { c, g };
+            webCounted |= section == L"cost" && id == L"web_counted";
         }
+    // Up to 1.5 a web page's own processes were left out: forget those readings.
+    if (!webCounted) std::erase_if(g_cost, [](auto& c) { auto w = g_cfg.wallpapers.find(c.first); return w != g_cfg.wallpapers.end() && w->second.kind == Kind::Web; });
+    if (!webCounted && !g_cost.empty()) WriteStats();
+}
+
+static std::set<DWORD> WebPids()
+{
+    std::set<DWORD> pids;
+    std::vector<BYTE> buf(sizeof(JOBOBJECT_BASIC_PROCESS_ID_LIST) + 256 * sizeof(ULONG_PTR));
+    auto* list = reinterpret_cast<JOBOBJECT_BASIC_PROCESS_ID_LIST*>(buf.data());
+    if (g_webJob && QueryInformationJobObject(g_webJob, JobObjectBasicProcessIdList, list, static_cast<DWORD>(buf.size()), nullptr))
+        for (DWORD i = 0; i < list->NumberOfProcessIdsInList; ++i) pids.insert(static_cast<DWORD>(list->ProcessIdList[i]));
+    return pids;
 }
 
 static void SampleCost()
 {
     FILETIME c, e, k, u;
     GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u);
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION job = {};
+    if (g_webJob) QueryInformationJobObject(g_webJob, JobObjectBasicAccountingInformation, &job, sizeof(job), nullptr);
+    ULONGLONG web = job.TotalKernelTime.QuadPart + job.TotalUserTime.QuadPart;
     ULONGLONG cpu = ((static_cast<ULONGLONG>(k.dwHighDateTime) << 32) | k.dwLowDateTime) + ((static_cast<ULONGLONG>(u.dwHighDateTime) << 32) | u.dwLowDateTime);
     ULONGLONG wall = GetTickCount64();
     if (g_lastWall && wall > g_lastWall)
     {
         SYSTEM_INFO si; GetSystemInfo(&si);
-        g_nowCpu = (cpu - g_lastCpu100ns) / 10000.0 / (wall - g_lastWall) * 100.0 / std::max<DWORD>(1, si.dwNumberOfProcessors);
+        double toPercent = 1 / 10000.0 / (wall - g_lastWall) * 100.0 / std::max<DWORD>(1, si.dwNumberOfProcessors);
+        g_webCpu = (web - g_lastWeb100ns) * toPercent;
+        g_nowCpu = (cpu - g_lastCpu100ns) * toPercent + g_webCpu;
     }
-    g_lastCpu100ns = cpu; g_lastWall = wall;
+    g_lastCpu100ns = cpu; g_lastWeb100ns = web; g_lastWall = wall;
 
     if (!g_pdhQuery)
     {
         if (PdhOpenQueryW(nullptr, 0, &g_pdhQuery) == ERROR_SUCCESS)
         {
-            wchar_t path[128];
-            _snwprintf_s(path, _countof(path), _TRUNCATE, L"\\GPU Engine(pid_%lu_*)\\Utilization Percentage", GetCurrentProcessId());
-            if (PdhAddEnglishCounterW(g_pdhQuery, path, 0, &g_pdhGpu) != ERROR_SUCCESS) g_pdhGpu = nullptr;
+            if (PdhAddEnglishCounterW(g_pdhQuery, L"\\GPU Engine(*)\\Utilization Percentage", 0, &g_pdhGpu) != ERROR_SUCCESS) g_pdhGpu = nullptr;
             PdhCollectQueryData(g_pdhQuery);
         }
     }
@@ -1620,34 +1800,36 @@ static void SampleCost()
             auto* items = reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(buf.data());
             if (PdhGetFormattedCounterArrayW(g_pdhGpu, PDH_FMT_DOUBLE, &size, &count, items) == ERROR_SUCCESS)
             {
-                double sum = 0;
-                for (DWORD i = 0; i < count; ++i) if (items[i].FmtValue.CStatus == ERROR_SUCCESS) sum += items[i].FmtValue.doubleValue;
-                g_nowGpu = std::min(100.0, sum);
+                double own = 0, webSum = 0;
+                std::set<DWORD> webPids = WebPids();
+                for (DWORD i = 0; i < count; ++i)
+                {
+                    DWORD pid = 0;            // "pid_1234_luid_..."
+                    if (items[i].FmtValue.CStatus != ERROR_SUCCESS || swscanf_s(items[i].szName, L"pid_%lu", &pid) != 1) continue;
+                    if (pid == GetCurrentProcessId()) own += items[i].FmtValue.doubleValue;
+                    else if (webPids.count(pid)) webSum += items[i].FmtValue.doubleValue;
+                }
+                g_webGpu = std::min(100.0, webSum);
+                g_nowGpu = std::min(100.0, own + webSum);
             }
         }
     }
 
-    // Attribute the cost to what's playing (shared evenly when several screens animate).
-    std::vector<std::wstring> playing;
-    for (Screen* s : ActiveScreens()) if (s->state == PlayState::Playing && s->kind != Kind::Image && s->kind != Kind::None) playing.push_back(s->wallId);
+    // Attribute the cost to what's playing: web pages share what the web hosts used, the rest share the player's own.
+    std::vector<std::pair<std::wstring, bool>> playing;
+    for (Screen* s : ActiveScreens()) if (s->state == PlayState::Playing && s->kind != Kind::Image && s->kind != Kind::None) playing.push_back({ s->wallId, s->kind == Kind::Web });
     if (!playing.empty())
     {
-        for (auto& id : playing)
+        for (auto& [id, isWeb] : playing)
         {
-            double c1 = g_nowCpu / playing.size(), g1 = g_nowGpu / playing.size();
+            bool web1 = isWeb;
+            double n = static_cast<double>(std::count_if(playing.begin(), playing.end(), [&](auto& p) { return p.second == web1; }));
+            double c1 = (isWeb ? g_webCpu : g_nowCpu - g_webCpu) / n, g1 = (isWeb ? g_webGpu : g_nowGpu - g_webGpu) / n;
             auto it = g_cost.find(id);
             if (it == g_cost.end()) g_cost[id] = { c1, g1 };
             else { it->second.first = it->second.first * 0.7 + c1 * 0.3; it->second.second = it->second.second * 0.7 + g1 * 0.3; }
         }
-        wchar_t statsPath[MAX_PATH];
-        _snwprintf_s(statsPath, MAX_PATH, _TRUNCATE, L"%s\\stats.ini", g_dataDir);
-        FILE* f = nullptr;
-        if (_wfopen_s(&f, statsPath, L"w, ccs=UTF-8") == 0 && f)
-        {
-            fwprintf(f, L"# Measured cost while each wallpaper played: CPU %% of the whole PC, GPU %%\n[cost]\n");
-            for (auto& [id, v] : g_cost) fwprintf(f, L"%s = %.2f,%.2f\n", id.c_str(), v.first, v.second);
-            fclose(f);
-        }
+        WriteStats();
     }
     WriteStatus();
 }
@@ -1658,7 +1840,7 @@ static void WriteStats()
     _snwprintf_s(statsPath, MAX_PATH, _TRUNCATE, L"%s\\stats.ini", g_dataDir);
     FILE* f = nullptr;
     if (_wfopen_s(&f, statsPath, L"w, ccs=UTF-8") != 0 || !f) return;
-    fwprintf(f, L"# Measured cost while each wallpaper played: CPU %% of the whole PC, GPU %%\n[cost]\n");
+    fwprintf(f, L"# Measured cost while each wallpaper played: CPU %% of the whole PC, GPU %%\n[cost]\nweb_counted = 1\n");
     for (auto& [id, v] : g_cost) fwprintf(f, L"%s = %.2f,%.2f\n", id.c_str(), v.first, v.second);
     fclose(f);
 }
@@ -1680,8 +1862,11 @@ static void MeasureTick()
     if (g_measureId.empty()) { KillTimer(g_hwnd, TIMER_MEASURE); return; }
     ++g_measureTicks;
     SampleCost();                 // updates g_nowCpu / g_nowGpu
-    if (g_measureTicks > 2) { g_measureCpu += g_nowCpu; g_measureGpu += g_nowGpu; ++g_measureSamples; }   // skip warm-up
-    if (g_measureTicks >= 10)
+    auto wall = g_cfg.wallpapers.find(g_measureId);
+    int warmUp = wall != g_cfg.wallpapers.end() && wall->second.kind == Kind::Web ? 8 : 2;   // loading a page isn't its running cost
+    g_measureTotal = warmUp + 8;
+    if (g_measureTicks > warmUp) { g_measureCpu += g_nowCpu; g_measureGpu += g_nowGpu; ++g_measureSamples; }
+    if (g_measureTicks >= g_measureTotal)
     {
         if (g_measureSamples > 0) g_cost[g_measureId] = { g_measureCpu / g_measureSamples, g_measureGpu / g_measureSamples };
         WriteStats();
@@ -1706,7 +1891,7 @@ static void WriteStatus()
         g_gameRunning ? L"true" : L"false", g_activeRuleExe.c_str(), g_nowCpu, g_nowGpu, g_span ? L"true" : L"false",
         g_listener.Running() ? L"true" : L"false", level, g_listener.Packets(), g_listener.MaxSample(), g_listener.SilentFrames(),
         static_cast<unsigned long>(g_listener.Error()), g_listener.Stage());
-    fwprintf(f, L"measuring = %s\nmeasure_progress = %d\n", g_measureId.c_str(), g_measureId.empty() ? 0 : std::min(100, g_measureTicks * 10));
+    fwprintf(f, L"measuring = %s\nmeasure_progress = %d\n", g_measureId.c_str(), g_measureId.empty() ? 0 : std::min(100, g_measureTicks * 100 / g_measureTotal));
     for (Screen* s : ActiveScreens())
         fwprintf(f, L"\n[screen %s]\nnumber = %d\nprimary = %s\nrect = %ld,%ld,%ld,%ld\nwallpaper = %s\nstate = %s\nfailed = %s\n",
             s->id.c_str(), s->number, s->primary ? L"true" : L"false", s->rc.left, s->rc.top, s->rc.right, s->rc.bottom,
@@ -2096,6 +2281,7 @@ int WINAPI wWinMain(_In_ HINSTANCE hInst, _In_opt_ HINSTANCE, _In_ LPWSTR cmdLin
 {
     if (cmdLine && wcsstr(cmdLine, L"--snapshot")) return Snapshot();
     if (cmdLine && wcsstr(cmdLine, L"--exit")) return CloseWindowOfClass(MAIN_CLASS);
+    if (cmdLine && wcsstr(cmdLine, L"--restore-pointers")) { RestorePointers(); return 0; }   // the app's Pointers page
     if (cmdLine && wcsstr(cmdLine, L"--reload"))
     {
         HWND running = FindWindowW(MAIN_CLASS, nullptr);
@@ -2106,6 +2292,9 @@ int WINAPI wWinMain(_In_ HINSTANCE hInst, _In_opt_ HINSTANCE, _In_ LPWSTR cmdLin
     {
         CloseWindowOfClass(MAIN_CLASS);
         RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN_KEY, APP_NAME);
+        RestoreAccent();
+        RestorePointers();
+        RegDeleteKeyW(HKEY_CURRENT_USER, L"Software\\Stillframe");
         GetModuleFileNameW(nullptr, g_exePath, MAX_PATH);
         std::wstring ledge = InstallDir() + L"\\taskbar\\Ledge.exe";
         if (FileExists(ledge))
