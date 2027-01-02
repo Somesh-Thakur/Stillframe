@@ -2,7 +2,7 @@
 ; Per-user install: no admin rights needed.
 
 #define AppName "Stillframe"
-#define AppVersion "1.6.1"
+#define AppVersion "1.6.2"
 #define AppExe "Stillframe.exe"
 
 [Setup]
@@ -82,6 +82,7 @@ Filename: "{app}\{#AppExe}"; Parameters: "--cleanup"; RunOnceId: "StillframeClea
 [InstallDelete]
 ; Files from older versions that are no longer used
 Type: files; Name: "{app}\app\*.tmp"
+Type: files; Name: "{localappdata}\Stillframe\pexels.key"
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{localappdata}\Stillframe"

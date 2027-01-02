@@ -98,7 +98,7 @@ public sealed class Wallpaper : Observable
     public int PixelHeight { get; set; }
     public double DurationSeconds { get; set; }
     public Dictionary<string, string> Params { get; } = new(StringComparer.OrdinalIgnoreCase);   // scene settings
-    public string Credit { get; set; } = "";       // e.g. "Video by Jane Doe on Pexels"
+    public string Credit { get; set; } = "";       // shown for videos downloaded by versions before 1.6.2
     public string CreditUrl { get; set; } = "";
     public string Original { get; set; } = "";     // the full-size video, while Path is its optimized copy
     SceneMeta? _meta;
@@ -376,8 +376,6 @@ public sealed class Store
             Original = s.Get("original"),
         };
         foreach (var kv in s.Values) if (kv.Key.StartsWith("param.", StringComparison.OrdinalIgnoreCase)) w.Params[kv.Key] = kv.Value;
-        if (System.Text.RegularExpressions.Regex.IsMatch(w.Title, @"^Pexels \d+$") && w.CreditUrl.Length > 0)
-            w.Title = PexelsVideo.TitleFromUrl(w.CreditUrl, 0);
         return w;
     }
 
@@ -614,7 +612,7 @@ public sealed class Store
     /// Built-in wallpapers ship next to the player in "wallpapers".
     public string WallpapersDir => System.IO.Path.Combine(System.IO.Path.GetDirectoryName(PlayerExe) ?? "", "wallpapers");
 
-    public Wallpaper Import(string path, string? title = null, string credit = "", string creditUrl = "")
+    public Wallpaper Import(string path, string? title = null)
     {
         var existing = Wallpapers.FirstOrDefault(w => w.Path.Equals(path, StringComparison.OrdinalIgnoreCase) || w.Original.Equals(path, StringComparison.OrdinalIgnoreCase));
         if (existing != null) return existing;
@@ -625,8 +623,6 @@ public sealed class Store
             Kind = KindFrom("", path),
             Title = title ?? System.IO.Path.GetFileNameWithoutExtension(path),
             Added = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
-            Credit = credit,
-            CreditUrl = creditUrl,
         };
         if (title == null && w.Kind == WallKind.Scene && w.Meta?.Name is { Length: > 0 } n) w.Title = n;
         Wallpapers.Insert(0, w);

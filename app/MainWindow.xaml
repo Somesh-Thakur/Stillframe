@@ -44,7 +44,7 @@
             IsPaneToggleButtonVisible="True"
             SelectionChanged="Nav_SelectionChanged">
             <NavigationView.MenuItems>
-                <NavigationViewItem Content="Library" Tag="library" IsSelected="True">
+                <NavigationViewItem Content="Library" Tag="library">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE8B9;" /></NavigationViewItem.Icon>
                 </NavigationViewItem>
                 <NavigationViewItem Content="Discover" Tag="discover">

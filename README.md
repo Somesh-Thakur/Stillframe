@@ -38,7 +38,7 @@ Stillframe plays videos, images, GIFs, animated scenes and web pages behind your
 
 | | |
 |---|---|
-| **Any wallpaper** | Videos (MP4, MKV, WebM, MOV, WMV, AVI), images, GIFs and web pages. Drag them in, or search thousands of free HD videos from Pexels inside the app. |
+| **Any wallpaper** | Videos (MP4, MKV, WebM, MOV, WMV, AVI), images, GIFs and web pages. Drag them in, or start with the four that come with the app. |
 | **Built-in wallpapers** | Four original loops, modelled, lit and rendered in Blender: Ferrofluid, Fluted glass, Raked sand and Satin. |
 | **Your own scenes** | Write a small shader and use it as a wallpaper. It can react to the music playing on your PC or follow your mouse. |
 | **Every screen** | A different wallpaper per monitor, one on all of them, or one stretched across all of them. |
@@ -83,7 +83,7 @@ To uninstall, go to *Settings > Apps > Installed apps > Stillframe > Uninstall*.
 ## Safety and privacy
 
 - **No admin rights.** It installs and runs as your user.
-- **No background internet.** The player never goes online, and there's no telemetry. The app window asks GitHub for a newer version when you open it, and connects to Pexels when you browse videos there. A web wallpaper loads the page you chose.
+- **No background internet.** The player never goes online, and there's no telemetry. The app window asks GitHub for a newer version when you open it. A web wallpaper loads the page you chose.
 - **Locked-down web wallpapers.** They can't open pop-ups, download files, launch other apps, or use your camera, microphone or location.
 - **Music stays local.** Music-reactive scenes read your PC's sound output only while they're on screen. The sound is turned into 16 volume levels in memory and never recorded or sent anywhere.
 - **The taskbar add-on is contained.** To style the taskbar, a small add-on runs inside Explorer. If it ever hits an error, it stops instead of crashing Explorer. If Explorer restarts twice right after it loads, it switches itself off for that Windows build. Turning the taskbar option off puts the normal taskbar back.
@@ -135,4 +135,4 @@ Helpers: `hash21`, `hash22`, `noise2`, `fbm`, `hsv2rgb` and `filmic`. Add `// @l
 
 ## License
 
-[MIT](LICENSE). Videos in Discover come from [Pexels](https://www.pexels.com) and stay under the Pexels license.
+[MIT](LICENSE).
