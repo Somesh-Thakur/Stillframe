@@ -96,7 +96,7 @@ To uninstall, go to *Settings > Apps > Installed apps > Stillframe > Uninstall*.
 | `Stillframe.exe` | The player: native C++, Media Foundation for GPU video decoding, Direct3D 11 for scenes. One low-priority thread that sleeps whenever nothing animates. |
 | `app\StillframeApp.exe` | The window: WinUI 3 (.NET 10). Runs only while it's open. |
 | `StillframeWeb.exe` | Hosts web wallpapers in WebView2, in a separate process that's suspended when paused. |
-| `taskbar\` | The taskbar engine, run by the player. |
+| `taskbar\` | The taskbar engine, [Ledge](https://github.com/Somesh-Thakur/Ledge), run by the player. |
 
 ## Build from source
 
@@ -106,7 +106,7 @@ You need Visual Studio 2022 or newer, with the **C++ desktop** workload, the .NE
 build-installer.bat
 ```
 
-This builds everything into `dist\` and creates `installer\Output\Stillframe-Setup.exe`. `build.bat analyze` builds only the player and runs static analysis. The taskbar engine is built from a sibling `..\Ledge` folder when it's there. Without it, the build leaves the taskbar feature out.
+This builds everything into `dist\` and creates `installer\Output\Stillframe-Setup.exe`. `build.bat analyze` builds only the player and runs static analysis. The taskbar engine is built from a sibling `..\Ledge` folder: clone [Ledge](https://github.com/Somesh-Thakur/Ledge) next to this repository. Without it, the build leaves the taskbar feature out.
 
 ## Make your own scene
 
