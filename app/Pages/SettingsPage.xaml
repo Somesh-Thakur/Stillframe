@@ -110,6 +110,15 @@
                     <Button Content="Quit Stillframe" Click="Quit_Click" />
                 </StackPanel>
             </Grid>
+            <Grid Style="{StaticResource SettingRow}">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                <FontIcon Glyph="&#xED15;" />
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock Text="Something broken, or an idea?" Style="{StaticResource RowTitle}" />
+                    <TextBlock Text="Opens a form on GitHub in your browser. It needs a free GitHub account, and posts are public." Style="{StaticResource RowHint}" />
+                </StackPanel>
+                <Button Grid.Column="2" Content="Report or suggest" VerticalAlignment="Center" Click="Feedback_Click" />
+            </Grid>
         </StackPanel>
     </ScrollViewer>
 </Page>

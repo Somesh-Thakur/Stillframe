@@ -74,6 +74,15 @@ public sealed partial class SettingsPage : Page
     void DataFolder_Click(object sender, RoutedEventArgs e) =>
         System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(S.DataDir) { UseShellExecute = true });
 
+    // Fills in the versions, which the person sees and can change before posting. Nothing is sent from here.
+    void Feedback_Click(object sender, RoutedEventArgs e)
+    {
+        var body = "What happened, or what would you like to see?\n\n\n\nIf the app crashed: Settings > Open data folder > app-errors.log has the details. " +
+                   $"Check it for anything private before you paste it here.\n\n{VersionText.Text}, Windows {Environment.OSVersion.Version}";
+        System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
+            "https://github.com/Somesh-Thakur/Stillframe/issues/new?body=" + Uri.EscapeDataString(body)) { UseShellExecute = true });
+    }
+
     void Quit_Click(object sender, RoutedEventArgs e)
     {
         S.QuitPlayer();
