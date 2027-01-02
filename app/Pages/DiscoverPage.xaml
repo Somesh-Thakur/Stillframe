@@ -14,7 +14,8 @@
         </Grid.RowDefinitions>
         <TextBlock Text="Discover" Style="{StaticResource TitleTextBlockStyle}" />
         <TextBlock Grid.Row="1" Style="{StaticResource BodyTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" MaxWidth="820" HorizontalAlignment="Left"
-                   Text="Looping wallpapers modelled, lit and rendered for Stillframe. Point at one to see it move." />
+                   Text="Looping wallpapers modelled, lit and rendered for Stillframe. New ones show up here as they're made." />
+        <InfoBar x:Name="Failed" Grid.Row="2" VerticalAlignment="Bottom" Margin="0,0,0,16" Canvas.ZIndex="1" Severity="Warning" Title="The download didn't finish" Message="Check your internet connection and try again." />
         <GridView x:Name="BuiltInGrid" Grid.Row="2" SelectionMode="None" Padding="0,0,0,24">
             <GridView.ItemTemplate>
                 <DataTemplate x:DataType="local:BuiltInCard">
@@ -28,6 +29,7 @@
                         <Grid Tag="{x:Bind}" Background="Transparent" PointerEntered="Thumb_PointerEntered" PointerExited="Thumb_PointerExited">
                             <Image Source="{x:Bind Thumbnail}" Stretch="UniformToFill" />
                         </Grid>
+                        <ProgressBar VerticalAlignment="Bottom" Maximum="1" Value="{x:Bind Progress, Mode=OneWay}" Visibility="{x:Bind Downloading, Mode=OneWay}" />
                         <StackPanel Grid.Row="1" Padding="14,10,14,14" Spacing="4">
                             <TextBlock Text="{x:Bind Name}" Style="{StaticResource BodyStrongTextBlockStyle}" />
                             <TextBlock Text="{x:Bind Description}" Style="{StaticResource CaptionTextBlockStyle}" TextWrapping="Wrap" MaxLines="2"

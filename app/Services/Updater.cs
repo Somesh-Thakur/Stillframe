@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Net.Http;
-using System.Security.Cryptography;
 using System.Text.Json;
 
 namespace Stillframe;
@@ -51,15 +50,7 @@ public static class Updater
     {
         Directory.CreateDirectory(Folder);
         var file = Path.Combine(Folder, Asset);
-        await Net.SaveAsync(u.Installer, file, progress, CancellationToken.None);
-
-        string hash;
-        await using (var fs = File.OpenRead(file)) hash = Convert.ToHexString(await SHA256.HashDataAsync(fs));
-        if (!hash.Equals(u.Sha256, StringComparison.OrdinalIgnoreCase))
-        {
-            File.Delete(file);
-            throw new InvalidDataException($"Update {u.Version} doesn't match its published SHA-256.");
-        }
+        await Net.SaveAsync(u.Installer, file, u.Sha256, progress, CancellationToken.None);
         Process.Start(new ProcessStartInfo(file, "/SILENT /SP- /NORESTART /REOPEN=1") { UseShellExecute = true });
     }
 }
